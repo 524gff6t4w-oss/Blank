@@ -1,0 +1,441 @@
+{
+  "move_count": 6,
+  "turn": "sente",
+  "board": [
+    [
+      {
+        "owner": "gote",
+        "piece": "lance",
+        "promoted": false
+      },
+      {
+        "owner": "gote",
+        "piece": "knight",
+        "promoted": false
+      },
+      {
+        "owner": "gote",
+        "piece": "silver",
+        "promoted": false
+      },
+      {
+        "owner": "gote",
+        "piece": "gold",
+        "promoted": false
+      },
+      {
+        "owner": "gote",
+        "piece": "king",
+        "promoted": false
+      },
+      {
+        "owner": "gote",
+        "piece": "gold",
+        "promoted": false
+      },
+      {
+        "owner": "gote",
+        "piece": "silver",
+        "promoted": false
+      },
+      {
+        "owner": "gote",
+        "piece": "knight",
+        "promoted": false
+      },
+      {
+        "owner": "gote",
+        "piece": "lance",
+        "promoted": false
+      }
+    ],
+    [
+      {
+        "owner": null,
+        "piece": null,
+        "promoted": false
+      },
+      {
+        "owner": null,
+        "piece": null,
+        "promoted": false
+      },
+      {
+        "owner": null,
+        "piece": null,
+        "promoted": false
+      },
+      {
+        "owner": null,
+        "piece": null,
+        "promoted": false
+      },
+      {
+        "owner": null,
+        "piece": null,
+        "promoted": false
+      },
+      {
+        "owner": null,
+        "piece": null,
+        "promoted": false
+      },
+      {
+        "owner": "gote",
+        "piece": "rook",
+        "promoted": false
+      },
+      {
+        "owner": "gote",
+        "piece": "bishop",
+        "promoted": false
+      },
+      {
+        "owner": null,
+        "piece": null,
+        "promoted": false
+      }
+    ],
+    [
+      {
+        "owner": "gote",
+        "piece": "pawn",
+        "promoted": false
+      },
+      {
+        "owner": "gote",
+        "piece": "pawn",
+        "promoted": false
+      },
+      {
+        "owner": "gote",
+        "piece": "pawn",
+        "promoted": false
+      },
+      {
+        "owner": "gote",
+        "piece": "pawn",
+        "promoted": false
+      },
+      {
+        "owner": "gote",
+        "piece": "pawn",
+        "promoted": false
+      },
+      {
+        "owner": null,
+        "piece": null,
+        "promoted": false
+      },
+      {
+        "owner": null,
+        "piece": null,
+        "promoted": false
+      },
+      {
+        "owner": "gote",
+        "piece": "pawn",
+        "promoted": false
+      },
+      {
+        "owner": "gote",
+        "piece": "pawn",
+        "promoted": false
+      }
+    ],
+    [
+      {
+        "owner": null,
+        "piece": null,
+        "promoted": false
+      },
+      {
+        "owner": null,
+        "piece": null,
+        "promoted": false
+      },
+      {
+        "owner": null,
+        "piece": null,
+        "promoted": false
+      },
+      {
+        "owner": null,
+        "piece": null,
+        "promoted": false
+      },
+      {
+        "owner": null,
+        "piece": null,
+        "promoted": false
+      },
+      {
+        "owner": "gote",
+        "piece": "pawn",
+        "promoted": false
+      },
+      {
+        "owner": "gote",
+        "piece": "pawn",
+        "promoted": false
+      },
+      {
+        "owner": null,
+        "piece": null,
+        "promoted": false
+      },
+      {
+        "owner": null,
+        "piece": null,
+        "promoted": false
+      }
+    ],
+    [
+      {
+        "owner": null,
+        "piece": null,
+        "promoted": false
+      },
+      {
+        "owner": null,
+        "piece": null,
+        "promoted": false
+      },
+      {
+        "owner": null,
+        "piece": null,
+        "promoted": false
+      },
+      {
+        "owner": null,
+        "piece": null,
+        "promoted": false
+      },
+      {
+        "owner": null,
+        "piece": null,
+        "promoted": false
+      },
+      {
+        "owner": null,
+        "piece": null,
+        "promoted": false
+      },
+      {
+        "owner": null,
+        "piece": null,
+        "promoted": false
+      },
+      {
+        "owner": null,
+        "piece": null,
+        "promoted": false
+      },
+      {
+        "owner": null,
+        "piece": null,
+        "promoted": false
+      }
+    ],
+    [
+      {
+        "owner": null,
+        "piece": null,
+        "promoted": false
+      },
+      {
+        "owner": null,
+        "piece": null,
+        "promoted": false
+      },
+      {
+        "owner": "sente",
+        "piece": "pawn",
+        "promoted": false
+      },
+      {
+        "owner": null,
+        "piece": null,
+        "promoted": false
+      },
+      {
+        "owner": null,
+        "piece": null,
+        "promoted": false
+      },
+      {
+        "owner": null,
+        "piece": null,
+        "promoted": false
+      },
+      {
+        "owner": null,
+        "piece": null,
+        "promoted": false
+      },
+      {
+        "owner": "sente",
+        "piece": "pawn",
+        "promoted": false
+      },
+      {
+        "owner": null,
+        "piece": null,
+        "promoted": false
+      }
+    ],
+    [
+      {
+        "owner": "sente",
+        "piece": "pawn",
+        "promoted": false
+      },
+      {
+        "owner": "sente",
+        "piece": "pawn",
+        "promoted": false
+      },
+      {
+        "owner": null,
+        "piece": null,
+        "promoted": false
+      },
+      {
+        "owner": "sente",
+        "piece": "pawn",
+        "promoted": false
+      },
+      {
+        "owner": "sente",
+        "piece": "pawn",
+        "promoted": false
+      },
+      {
+        "owner": "sente",
+        "piece": "pawn",
+        "promoted": false
+      },
+      {
+        "owner": "sente",
+        "piece": "pawn",
+        "promoted": false
+      },
+      {
+        "owner": null,
+        "piece": null,
+        "promoted": false
+      },
+      {
+        "owner": "sente",
+        "piece": "pawn",
+        "promoted": false
+      }
+    ],
+    [
+      {
+        "owner": null,
+        "piece": null,
+        "promoted": false
+      },
+      {
+        "owner": "sente",
+        "piece": "bishop",
+        "promoted": false
+      },
+      {
+        "owner": null,
+        "piece": null,
+        "promoted": false
+      },
+      {
+        "owner": null,
+        "piece": null,
+        "promoted": false
+      },
+      {
+        "owner": null,
+        "piece": null,
+        "promoted": false
+      },
+      {
+        "owner": "sente",
+        "piece": "silver",
+        "promoted": false
+      },
+      {
+        "owner": null,
+        "piece": null,
+        "promoted": false
+      },
+      {
+        "owner": "sente",
+        "piece": "rook",
+        "promoted": false
+      },
+      {
+        "owner": null,
+        "piece": null,
+        "promoted": false
+      }
+    ],
+    [
+      {
+        "owner": "sente",
+        "piece": "lance",
+        "promoted": false
+      },
+      {
+        "owner": "sente",
+        "piece": "knight",
+        "promoted": false
+      },
+      {
+        "owner": "sente",
+        "piece": "silver",
+        "promoted": false
+      },
+      {
+        "owner": "sente",
+        "piece": "gold",
+        "promoted": false
+      },
+      {
+        "owner": "sente",
+        "piece": "king",
+        "promoted": false
+      },
+      {
+        "owner": "sente",
+        "piece": "gold",
+        "promoted": false
+      },
+      {
+        "owner": null,
+        "piece": null,
+        "promoted": false
+      },
+      {
+        "owner": "sente",
+        "piece": "knight",
+        "promoted": false
+      },
+      {
+        "owner": "sente",
+        "piece": "lance",
+        "promoted": false
+      }
+    ]
+  ],
+  "hands": {
+    "sente": [],
+    "gote": []
+  },
+  "kifu": [
+    "1手目: ▲2六歩 (2726)",
+    "2手目: △3四歩 (3334)",
+    "3手目: ▲7六歩 (7776)",
+    "4手目: △4四歩 (4344)",
+    "5手目: ▲4八銀 (3948)",
+    "6手目: △3二飛 (8232)"
+  ]
+}
