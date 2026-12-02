@@ -573,7 +573,7 @@
     async function initAI() {
       try {
         if (typeof ort === "undefined") throw new Error("ort.wasm.min.js が読み込めません");
-        ort.env.wasm.wasmPaths = "./ort/";
+        if (typeof ort !== "undefined" && ort.env && ort.env.wasm) { ort.env.wasm.wasmPaths = new URL("./ort/", window.location.href).href; }
         ort.env.wasm.numThreads = 1;
         ort.env.wasm.proxy = false;
 
