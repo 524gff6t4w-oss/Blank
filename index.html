@@ -192,6 +192,7 @@
     .kifu-item:last-child { background: #263147; font-weight: bold; border-radius: 4px; }
     .kifu-actions { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
   </style>
+  <link rel="manifest" href="./manifest.json">
 </head>
 <body>
   <header>
@@ -2607,6 +2608,13 @@
         return await ort.InferenceSession.create(bytes, { executionProviders: ["wasm"] });
       }
       return await ort.InferenceSession.create(modelInput, { executionProviders: ["wasm"] });
+    }
+
+
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("./sw.js").catch((e) => console.warn("SW error:", e));
+      });
     }
 
   </script>
