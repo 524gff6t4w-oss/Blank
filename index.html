@@ -1,0 +1,2620 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>将棋AI 自動棋譜レコーダー</title>
+  <script src="./ort/ort.wasm.min.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 10px;
+      font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif;
+      background: #16181d;
+      color: #f0f2f5;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    h1 { font-size: 17px; margin: 0; }
+    .phase-badge {
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: bold;
+      background: #2d3748;
+      color: #e2e8f0;
+    }
+    .phase-badge.calib { background: #553c9a; color: #e9d8fd; }
+    .phase-badge.idle { background: #22543d; color: #9ae6b4; }
+    .phase-badge.moving { background: #744210; color: #fbd38d; }
+    .phase-badge.analyzing { background: #2a4365; color: #90cdf4; }
+
+    .status-bar {
+      background: #232730;
+      padding: 8px 12px;
+      border-radius: 8px;
+      font-size: 13px;
+      margin-bottom: 10px;
+      border-left: 4px solid #4caf50;
+      line-height: 1.4;
+    }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 10px;
+      align-items: center;
+    }
+    button, .file-label, select {
+      background: #2b6cb0;
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 8px 11px;
+      font-size: 12.5px;
+      font-weight: bold;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      user-select: none;
+    }
+    select { background: #2d3748; border: 1px solid #4a5568; }
+    button:disabled { background: #4a5568; opacity: 0.55; cursor: not-allowed; }
+    button.green { background: #2f855a; }
+    button.red { background: #c53030; }
+    button.orange { background: #c05621; }
+    button.gray { background: #4a5568; }
+    .file-label { background: #6b46c1; }
+    input[type="file"] { display: none; }
+
+    .layout {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 12px;
+    }
+    @media (min-width: 860px) {
+      .layout { grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); }
+    }
+    .card {
+      background: #21242c;
+      border-radius: 10px;
+      padding: 10px;
+    }
+    .card-title {
+      font-size: 13px;
+      font-weight: bold;
+      color: #a0aec0;
+      margin: 0 0 8px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .canvas-wrap {
+      position: relative;
+      width: 100%;
+      background: #000;
+      border-radius: 6px;
+      overflow: hidden;
+    }
+    #overlayCanvas {
+      display: block;
+      width: 100%;
+      height: auto;
+      touch-action: none;
+    }
+    .mini-row {
+      display: grid;
+      grid-template-columns: 110px 1fr;
+      gap: 10px;
+      margin-top: 8px;
+      align-items: center;
+    }
+    #warpedCanvas {
+      width: 110px;
+      height: 110px;
+      border-radius: 6px;
+      background: #111;
+      display: block;
+      border: 1px solid #4a5568;
+    }
+    .meter-box { font-size: 12px; color: #cbd5e0; line-height: 1.5; }
+
+    .game-area {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 10px;
+    }
+    @media (min-width: 520px) {
+      .game-area { grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.75fr); align-items: start; }
+    }
+    .hand-bar {
+      background: #2d313c;
+      padding: 5px 8px;
+      border-radius: 6px;
+      font-size: 12px;
+      min-height: 28px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .shogi-board {
+      width: 100%;
+      aspect-ratio: 11 / 12;
+      max-width: 100%;
+      display: grid;
+      grid-template-columns: repeat(9, 1fr);
+      grid-template-rows: repeat(9, 1fr);
+      background: #e6b465;
+      border: 2px solid #5c3a14;
+      border-radius: 4px;
+      margin: 4px 0;
+    }
+    .cell {
+      border: 0.5px solid rgba(60, 35, 10, 0.55);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #1a1208;
+      font-weight: bold;
+      font-size: clamp(14px, 2.5vw, 20px);
+      user-select: none;
+    }
+    .cell.flipped span {
+      display: inline-block;
+      transform: rotate(180deg);
+    }
+    .cell.promoted { color: #b91c1c; }
+    .cell.last-to { background: rgba(255, 235, 59, 0.55); }
+    .kifu-panel { display: flex; flex-direction: column; height: 100%; }
+    .kifu-list {
+      flex: 1;
+      min-height: 165px;
+      max-height: 230px;
+      overflow-y: auto;
+      background: #171920;
+      border: 1px solid #353b48;
+      border-radius: 6px;
+      padding: 8px;
+      font-size: 13px;
+      line-height: 1.6;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .kifu-item { padding: 2px 4px; border-bottom: 1px solid #252932; }
+    .kifu-item:last-child { background: #263147; font-weight: bold; border-radius: 4px; }
+    .kifu-actions { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>将棋AI 自動棋譜レコーダー</h1>
+    <span id="phaseBadge" class="phase-badge">待機中</span>
+  </header>
+
+  <div id="statusBar" class="status-bar">AIモデルを読み込み中...</div>
+
+  <div class="toolbar">
+    <button id="btnStartCam">📷 カメラ起動</button>
+    <button id="btnAutoCorners" class="orange">🔍 角を自動検出</button>
+    <select id="senteSideSelect" title="先手の位置">
+      <option value="bottom" selected>向き: 下側が先手(▲)</option>
+      <option value="top">向き: 上側が先手(▲)</option>
+    </select>
+    <button id="btnStartAuto" class="green" disabled>▶ 自動対局スタート</button>
+    <button id="btnStopAuto" class="red" style="display:none;">⏹ 自動記録ストップ</button>
+    <button id="btnRebase" class="gray" style="display:none;">🔄 カメラ基準更新</button>
+    <select id="sensitivitySelect" title="検知感度">
+      <option value="1.0" selected>感度: 標準（推奨）</option>
+      <option value="0.8">感度: 反応しやすく</option>
+      <option value="1.25">感度: 誤反応を抑える</option>
+    </select>
+    <button id="btnInitManual" class="gray" disabled>開始局面にセット</button>
+    <button id="btnStepManual" class="gray" disabled>📸 1手手動記録</button>
+  </div>
+
+  <div class="layout">
+    <div class="card">
+      <div class="card-title">
+        <span>1. カメラ映像（赤い丸が盤の4隅に合っているか確認）</span>
+      </div>
+      <div class="canvas-wrap">
+        <canvas id="overlayCanvas" width="900" height="675"></canvas>
+      </div>
+      <div class="mini-row">
+        <canvas id="warpedCanvas" width="900" height="900"></canvas>
+        <div class="meter-box">
+          <div id="turnInfo">手番：先手 (▲) / 0手目</div>
+          <div id="motionInfo">マス変化(1位/2位/3位): -</div>
+          <div id="threshInfo" style="font-size:11px; color:#90cdf4;">全81マス対数尤度モデル（現状維持対決＋40枚自動同期）</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">
+        <span>2. 現在の対局盤面 ＆ 自動棋譜</span>
+      </div>
+      <div class="game-area">
+        <div>
+          <div class="hand-bar">
+            <span><span id="topHandLabel">△後手 持駒</span>: <strong id="topHandText">なし</strong></span>
+          </div>
+          <div id="shogiBoard" class="shogi-board"></div>
+          <div class="hand-bar">
+            <span><span id="bottomHandLabel">▲先手 持駒</span>: <strong id="bottomHandText">なし</strong></span>
+          </div>
+        </div>
+
+        <div class="kifu-panel">
+          <div style="display:flex; gap:5px; margin-bottom:6px; width:100%;">
+            <input type="text" id="inputSenteName" autocomplete="off" placeholder="▲先手名" style="width:0; flex:1 1 0; min-width:0; padding:5px 7px; border-radius:6px; border:1px solid #4a5568; background:#171920; color:#f0f2f5; font-size:12px;" />
+            <input type="text" id="inputGoteName" autocomplete="off" placeholder="△後手名" style="width:0; flex:1 1 0; min-width:0; padding:5px 7px; border-radius:6px; border:1px solid #4a5568; background:#171920; color:#f0f2f5; font-size:12px;" />
+          </div>
+          <div id="kifuList" class="kifu-list">
+            <div style="color:#718096;">ここに棋譜が自動記録されます</div>
+          </div>
+          <div class="kifu-actions">
+            <button id="btnUndo" class="gray" disabled>↩ 1手戻す</button>
+            <button id="btnVerifyBoard" class="gray">🔍 盤面照合</button>
+            <button id="btnOpenReview" style="background:#0d9488; color:#fff; border:none; border-radius:6px; padding:6px 10px; font-weight:bold; cursor:pointer;">🎬 録画・修正</button>
+            <select id="endReasonSelect" style="padding:6px 8px; border-radius:6px; border:1px solid #4a5568; font-size:13px; background:#2d3748; color:#f0f2f5;">
+              <option value="投了">投了</option>
+              <option value="千日手">千日手</option>
+              <option value="持将棋">持将棋</option>
+              <option value="中断">中断</option>
+            </select>
+            <button id="btnEndGame" class="gray">🏳 終局記録</button>
+            <button id="btnCopyKif" style="background:#2563eb; color:#fff; border:none; border-radius:6px; padding:6px 12px; font-weight:bold; cursor:pointer;">📋 KIFコピー</button>
+            <button id="btnDownloadKif" class="gray">💾 .kif保存</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <video id="videoEl" playsinline muted style="display:none;"></video>
+
+  <script>
+    const PIECE_NAMES = {
+      pawn: "歩", lance: "香", knight: "桂", silver: "銀",
+      gold: "金", bishop: "角", rook: "飛", king: "玉"
+    };
+    const PROMOTED_NAMES = {
+      pawn: "と", lance: "杏", knight: "圭", silver: "全",
+      bishop: "馬", rook: "龍"
+    };
+    const SFEN_MAP = {
+      pawn: "p", lance: "l", knight: "n", silver: "s",
+      gold: "g", bishop: "b", rook: "r", king: "k"
+    };
+    const TOTAL_PIECE_COUNTS = { rook: 2, bishop: 2, gold: 4, silver: 4, knight: 4, lance: 4, pawn: 18 };
+    const HAND_ORDER = ["rook", "bishop", "gold", "silver", "knight", "lance", "pawn"];
+    const ZENKAKU_NUMS = ["", "１", "２", "３", "４", "５", "６", "７", "８", "９"];
+    const KANJI_NUMS = ["", "一", "二", "三", "四", "五", "六", "七", "八", "九"];
+    const STORAGE_KEY = "shogi_board_corners_norm_v2";
+    const SIDE_STORAGE_KEY = "shogi_sente_side_v1";
+
+    const INITIAL_LAYOUT = [
+      ["lance", "knight", "silver", "gold", "king", "gold", "silver", "knight", "lance"],
+      [null,    "rook",   null,     null,   null,   null,   null,     "bishop", null],
+      ["pawn",  "pawn",   "pawn",   "pawn", "pawn", "pawn", "pawn",   "pawn",   "pawn"],
+      [null, null, null, null, null, null, null, null, null],
+      [null, null, null, null, null, null, null, null, null],
+      [null, null, null, null, null, null, null, null, null],
+      ["pawn",  "pawn",   "pawn",   "pawn", "pawn", "pawn", "pawn",   "pawn",   "pawn"],
+      [null,    "bishop", null,     null,   null,   null,   null,     "rook",   null],
+      ["lance", "knight", "silver", "gold", "king", "gold", "silver", "knight", "lance"]
+    ];
+
+    const SAMPLE_INTERVAL_MS = 50;
+    const CALIB_STEPS = 7;
+    const REQUIRED_STABLE_STEPS = 2;
+
+    let session = null;
+    let classes = [];
+    let isCameraRunning = false;
+    let staticImage = null;
+    let normCorners = loadCorners();
+    let senteSide = localStorage.getItem(SIDE_STORAGE_KEY) || "bottom";
+    let draggingIdx = -1;
+
+    let gameState = createInitialGameState();
+    let historyStack = [];
+    let prevWarpedRgba = null;
+    let prevProbs = null;
+    let editingHandSide = "sente";
+
+    let isAutoRecording = false;
+    let autoTimer = null;
+    let motionState = "CALIBRATING";
+    let calibStepCount = 0;
+    let maxCalibMotion = 0;
+    let maxCalibTop1Excess = 0;
+    let baseMotionThresh = 4.2;
+    let baseCellTrigger = 7.5;
+
+    let stableCount = 0;
+    let occlusionHoldCount = 0;
+    let settledGray = null;
+    let prevGray = null;
+
+    let moveQueue = [];
+    let isProcessingQueue = false;
+
+    const videoEl = document.getElementById("videoEl");
+    const overlayCanvas = document.getElementById("overlayCanvas");
+    const octx = overlayCanvas.getContext("2d");
+    const warpedCanvas = document.getElementById("warpedCanvas");
+    const wctx = warpedCanvas.getContext("2d", { willReadFrequently: true });
+    const srcCanvas = document.createElement("canvas");
+    const sctx = srcCanvas.getContext("2d", { willReadFrequently: true });
+
+    const statusBar = document.getElementById("statusBar");
+    const phaseBadge = document.getElementById("phaseBadge");
+    const turnInfo = document.getElementById("turnInfo");
+    const motionInfo = document.getElementById("motionInfo");
+    const threshInfo = document.getElementById("threshInfo");
+    const shogiBoardEl = document.getElementById("shogiBoard");
+    const topHandLabel = document.getElementById("topHandLabel");
+    const topHandText = document.getElementById("topHandText");
+    const bottomHandLabel = document.getElementById("bottomHandLabel");
+    const bottomHandText = document.getElementById("bottomHandText");
+    const kifuListEl = document.getElementById("kifuList");
+
+    const btnStartCam = document.getElementById("btnStartCam");
+    
+    const btnAutoCorners = document.getElementById("btnAutoCorners");
+    const senteSideSelect = document.getElementById("senteSideSelect");
+    const btnStartAuto = document.getElementById("btnStartAuto");
+    const btnStopAuto = document.getElementById("btnStopAuto");
+    const btnRebase = document.getElementById("btnRebase");
+    const sensitivitySelect = document.getElementById("sensitivitySelect");
+    const btnInitManual = document.getElementById("btnInitManual");
+    const btnStepManual = document.getElementById("btnStepManual");
+    const btnUndo = document.getElementById("btnUndo");
+    
+    
+
+    senteSideSelect.value = senteSide;
+
+    function createInitialGameState() {
+      const board = [];
+      for (let r = 0; r < 9; r++) {
+        const row = [];
+        for (let c = 0; c < 9; c++) {
+          const p = INITIAL_LAYOUT[r][c];
+          row.push(p ? { owner: r <= 2 ? "gote" : "sente", piece: p, promoted: false } : null);
+        }
+        board.push(row);
+      }
+      return { moveCount: 0, turn: "sente", board, hands: { sente: [], gote: [] }, kifu: [], lastTo: null };
+    }
+
+    function loadCorners() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
+        if (Array.isArray(saved) && saved.length === 4) return saved;
+      } catch (e) {}
+      return [{ x: 0.22, y: 0.12 }, { x: 0.78, y: 0.12 }, { x: 0.82, y: 0.88 }, { x: 0.18, y: 0.88 }];
+    }
+
+    function saveCorners() { localStorage.setItem(STORAGE_KEY, JSON.stringify(normCorners)); }
+
+    function getCornerLabels() {
+      return senteSide === "top" ? ["1九", "9九", "9一", "1一"] : ["9一", "1一", "1九", "9九"];
+    }
+
+    function getOrderedCornerPixels(sw, sh) {
+      const pts = normCorners.map(p => ({ x: p.x * sw, y: p.y * sh }));
+      return senteSide === "top" ? [pts[2], pts[3], pts[0], pts[1]] : pts;
+    }
+
+    function getOffBoardPool(board) {
+      const onBoard = { rook: 0, bishop: 0, gold: 0, silver: 0, knight: 0, lance: 0, pawn: 0 };
+      for (let r = 0; r < 9; r++) {
+        for (let c = 0; c < 9; c++) {
+          const cell = board[r][c];
+          if (cell && onBoard[cell.piece] !== undefined) onBoard[cell.piece] += 1;
+        }
+      }
+      const pool = {};
+      for (const p of HAND_ORDER) pool[p] = Math.max(0, TOTAL_PIECE_COUNTS[p] - onBoard[p]);
+      return pool;
+    }
+
+    function syncHandsFromSide(anchorSide) {
+      const otherSide = anchorSide === "sente" ? "gote" : "sente";
+      const pool = getOffBoardPool(gameState.board);
+      const newAnchor = [], newOther = [];
+      for (const p of HAND_ORDER) {
+        const anchorCnt = Math.min(pool[p], gameState.hands[anchorSide].filter(x => x === p).length);
+        const otherCnt = Math.max(0, pool[p] - anchorCnt);
+        for (let i = 0; i < anchorCnt; i++) newAnchor.push(p);
+        for (let i = 0; i < otherCnt; i++) newOther.push(p);
+      }
+      gameState.hands[anchorSide] = newAnchor;
+      gameState.hands[otherSide] = newOther;
+    }
+
+    function renderHandEditor() {
+      const box = document.getElementById("handEditorBox");
+      if (!box || box.style.display === "none") return;
+      const title = document.getElementById("handEditorTitle");
+      const rows = document.getElementById("handEditorRows");
+      const pool = getOffBoardPool(gameState.board);
+      title.textContent = editingHandSide === "sente"
+        ? "▲先手の持駒を指定（残りは自動で△後手へ）"
+        : "△後手の持駒を指定（残りは自動で▲先手へ）";
+
+      rows.innerHTML = "";
+      for (const p of HAND_ORDER) {
+        const maxCnt = pool[p];
+        const curCnt = gameState.hands[editingHandSide].filter(x => x === p).length;
+        const chip = document.createElement("div");
+        chip.style.cssText = "background:#2d3748; padding:3px 6px; border-radius:5px; display:inline-flex; align-items:center; gap:4px;";
+        chip.innerHTML = `<span>${PIECE_NAMES[p]}:${curCnt}/${maxCnt}</span>`;
+
+        const btnMinus = document.createElement("button");
+        btnMinus.textContent = "-";
+        btnMinus.className = "gray";
+        btnMinus.style.cssText = "padding:1px 6px; font-size:12px;";
+        btnMinus.disabled = curCnt <= 0;
+        btnMinus.onclick = () => {
+          const idx = gameState.hands[editingHandSide].indexOf(p);
+          if (idx !== -1) gameState.hands[editingHandSide].splice(idx, 1);
+          syncHandsFromSide(editingHandSide);
+          renderGameUI();
+        };
+
+        const btnPlus = document.createElement("button");
+        btnPlus.textContent = "+";
+        btnPlus.className = "green";
+        btnPlus.style.cssText = "padding:1px 6px; font-size:12px;";
+        btnPlus.disabled = curCnt >= maxCnt;
+        btnPlus.onclick = () => {
+          if (curCnt < maxCnt) {
+            gameState.hands[editingHandSide].push(p);
+            syncHandsFromSide(editingHandSide);
+            renderGameUI();
+          }
+        };
+
+        chip.appendChild(btnMinus);
+        chip.appendChild(btnPlus);
+        rows.appendChild(chip);
+      }
+    }
+
+    function renderGameUI() {
+      shogiBoardEl.innerHTML = "";
+      const isTopSente = senteSide === "top";
+      for (let vr = 0; vr < 9; vr++) {
+        for (let vc = 0; vc < 9; vc++) {
+          const r = isTopSente ? (8 - vr) : vr;
+          const c = isTopSente ? (8 - vc) : vc;
+          const cell = gameState.board[r][c];
+          const div = document.createElement("div");
+          div.className = "cell";
+          const col = 9 - c, row = r + 1;
+          if (gameState.lastTo && gameState.lastTo[0] === col && gameState.lastTo[1] === row) {
+            div.classList.add("last-to");
+          }
+          if (cell) {
+            const shouldFlip = isTopSente ? (cell.owner === "sente") : (cell.owner === "gote");
+            if (shouldFlip) div.classList.add("flipped");
+            if (cell.promoted) div.classList.add("promoted");
+            const span = document.createElement("span");
+            span.textContent = cell.promoted ? PROMOTED_NAMES[cell.piece] : PIECE_NAMES[cell.piece];
+            div.appendChild(span);
+          }
+          shogiBoardEl.appendChild(div);
+        }
+      }
+
+      const formatHand = (arr) => {
+        if (!arr || arr.length === 0) return "なし";
+        const parts = [];
+        for (const p of HAND_ORDER) {
+          const cnt = arr.filter(x => x === p).length;
+          if (cnt > 0) parts.push(PIECE_NAMES[p] + (cnt > 1 ? cnt : ""));
+        }
+        return parts.join(" ");
+      };
+
+      const topSide = isTopSente ? "sente" : "gote";
+      const bottomSide = isTopSente ? "gote" : "sente";
+      topHandLabel.textContent = topSide === "sente" ? "▲先手 持駒" : "△後手 持駒";
+      bottomHandLabel.textContent = bottomSide === "sente" ? "▲先手 持駒" : "△後手 持駒";
+      topHandText.textContent = formatHand(gameState.hands[topSide]);
+      bottomHandText.textContent = formatHand(gameState.hands[bottomSide]);
+
+      turnInfo.textContent = `手番：${gameState.turn === "sente" ? "先手 (▲)" : "後手 (△)"} / ${gameState.moveCount}手目`;
+
+      if (gameState.kifu.length === 0) {
+        kifuListEl.innerHTML = `<div style="color:#718096;">ここに棋譜が自動記録されます</div>`;
+      } else {
+        kifuListEl.innerHTML = "";
+        gameState.kifu.forEach((item) => {
+          const rowDiv = document.createElement("div");
+          rowDiv.className = "kifu-item";
+          rowDiv.textContent = `${item.num} ${item.jp} (${item.sfen})`;
+          kifuListEl.appendChild(rowDiv);
+        });
+        kifuListEl.scrollTop = kifuListEl.scrollHeight;
+      }
+      renderHandEditor();
+      btnUndo.disabled = historyStack.length === 0;
+    }
+    renderGameUI();
+
+    senteSideSelect.addEventListener("change", async () => {
+      senteSide = senteSideSelect.value;
+      localStorage.setItem(SIDE_STORAGE_KEY, senteSide);
+      renderGameUI();
+      if (!isCameraRunning) drawFrameAndOverlay();
+      if (session && prevWarpedRgba && (isCameraRunning || staticImage)) {
+        const warpedRgba = warpPerspectiveTo900();
+        prevWarpedRgba = warpedRgba;
+        prevProbs = await predictBoardProbs(warpedRgba);
+        settledGray = extractNormalizedGray180(warpedRgba);
+        prevGray = new Float32Array(settledGray);
+      }
+      statusBar.textContent = `🔄 「${senteSide === "top" ? "上側が先手(▲)" : "下側が先手(▲)"}」に切り替えました。`;
+    });
+
+    async function initAI() {
+      try {
+        if (typeof ort === "undefined") throw new Error("ort.wasm.min.js が読み込めません");
+        ort.env.wasm.wasmPaths = "./ort/";
+        ort.env.wasm.numThreads = 1;
+        ort.env.wasm.proxy = false;
+
+        statusBar.textContent = "1/2: 駒リスト（classes.json）を読み込み中...";
+        const clsRes = await fetch("./classes.json");
+        if (!clsRes.ok) throw new Error("classes.json HTTP " + clsRes.status);
+        classes = await clsRes.json();
+
+        statusBar.textContent = "2/2: AIモデル（shogi_model.onnx）を読み込み中...";
+        const modelRes = await fetch("./shogi_model.onnx");
+        if (!modelRes.ok) throw new Error("shogi_model.onnx HTTP " + modelRes.status);
+        const modelBuf = await modelRes.arrayBuffer();
+
+        session = await ort.InferenceSession.create(modelBuf, { executionProviders: ["wasm"] });
+
+        statusBar.textContent = "✅ AIモデル準備完了！カメラ起動後、「角を自動検出」→「自動対局スタート」を押してください。";
+        statusBar.style.borderLeftColor = "#4caf50";
+        btnStartAuto.disabled = false;
+        btnInitManual.disabled = false;
+      } catch (err) {
+        statusBar.textContent = "❌ モデル読み込みエラー: " + (err && err.message ? err.message : String(err));
+        statusBar.style.borderLeftColor = "#e53e3e";
+      }
+    }
+    initAI();
+
+    btnStartCam.addEventListener("click", async () => {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 960 } },
+          audio: false
+        });
+        videoEl.srcObject = stream;
+        await videoEl.play();
+        staticImage = null;
+        isCameraRunning = true;
+        statusBar.textContent = "📷 カメラ稼働中：「角を自動検出」で枠を合わせてから「自動対局スタート」を押してください。";
+        requestAnimationFrame(renderLoop);
+      } catch (err) {
+        statusBar.textContent = "❌ カメラ起動失敗: " + err.message;
+        statusBar.style.borderLeftColor = "#e53e3e";
+      }
+    });
+
+    if (false) document.createElement("input").addEventListener("change", (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const img = new Image();
+      img.onload = () => {
+        isCameraRunning = false;
+        staticImage = img;
+        drawFrameAndOverlay();
+        statusBar.textContent = "🖼 写真を読み込みました。開始写真なら「開始局面にセット」、次の手なら「1手手動記録」を押してください。";
+      };
+      img.src = URL.createObjectURL(file);
+    });
+
+    function renderLoop() {
+      if (!isCameraRunning) return;
+      drawFrameAndOverlay();
+      requestAnimationFrame(renderLoop);
+    }
+
+    function updateSourceCanvas() {
+      let w = 900, h = 675;
+      if (isCameraRunning && videoEl.videoWidth > 0) {
+        w = videoEl.videoWidth; h = videoEl.videoHeight;
+        srcCanvas.width = w; srcCanvas.height = h;
+        sctx.drawImage(videoEl, 0, 0, w, h);
+      } else if (staticImage) {
+        w = staticImage.naturalWidth; h = staticImage.naturalHeight;
+        srcCanvas.width = w; srcCanvas.height = h;
+        sctx.drawImage(staticImage, 0, 0, w, h);
+      } else {
+        srcCanvas.width = w; srcCanvas.height = h;
+        sctx.fillStyle = "#111"; sctx.fillRect(0, 0, w, h);
+      }
+      return { w, h };
+    }
+
+    function drawFrameAndOverlay() {
+      const { w, h } = updateSourceCanvas();
+      if (overlayCanvas.width !== w || overlayCanvas.height !== h) {
+        overlayCanvas.width = w; overlayCanvas.height = h;
+      }
+      octx.drawImage(srcCanvas, 0, 0, w, h);
+
+      const pts = normCorners.map(p => ({ x: p.x * w, y: p.y * h }));
+      octx.strokeStyle = "rgba(255, 65, 65, 0.85)";
+      octx.lineWidth = Math.max(2, w / 360);
+      for (let i = 0; i <= 9; i++) {
+        const t = i / 9;
+        const lx = pts[0].x + (pts[3].x - pts[0].x) * t, ly = pts[0].y + (pts[3].y - pts[0].y) * t;
+        const rx = pts[1].x + (pts[2].x - pts[1].x) * t, ry = pts[1].y + (pts[2].y - pts[1].y) * t;
+        octx.beginPath(); octx.moveTo(lx, ly); octx.lineTo(rx, ry); octx.stroke();
+
+        const tx = pts[0].x + (pts[1].x - pts[0].x) * t, ty = pts[0].y + (pts[1].y - pts[0].y) * t;
+        const bx = pts[3].x + (pts[2].x - pts[3].x) * t, by = pts[3].y + (pts[2].y - pts[3].y) * t;
+        octx.beginPath(); octx.moveTo(tx, ty); octx.lineTo(bx, by); octx.stroke();
+      }
+
+      const labels = getCornerLabels();
+      const radius = Math.max(18, w / 34);
+      pts.forEach((p, idx) => {
+        octx.beginPath();
+        octx.arc(p.x, p.y, radius, 0, Math.PI * 2);
+        octx.fillStyle = draggingIdx === idx ? "rgba(255, 215, 0, 0.85)" : "rgba(235, 50, 50, 0.78)";
+        octx.fill();
+        octx.lineWidth = 3; octx.strokeStyle = "#fff"; octx.stroke();
+
+        octx.fillStyle = "#fff";
+        octx.font = `bold ${Math.max(12, Math.round(radius * 0.65))}px sans-serif`;
+        octx.textAlign = "center"; octx.textBaseline = "middle";
+        octx.fillText(labels[idx], p.x, p.y);
+      });
+    }
+
+    function getPointerNormPos(e) {
+      const rect = overlayCanvas.getBoundingClientRect();
+      return {
+        x: Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width)),
+        y: Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height))
+      };
+    }
+
+    overlayCanvas.addEventListener("pointerdown", (e) => {
+      const p = getPointerNormPos(e);
+      let bestIdx = -1, bestDist = 0.08;
+      normCorners.forEach((c, idx) => {
+        const d = Math.hypot(c.x - p.x, c.y - p.y);
+        if (d < bestDist) { bestDist = d; bestIdx = idx; }
+      });
+      if (bestIdx !== -1) {
+        draggingIdx = bestIdx;
+        overlayCanvas.setPointerCapture(e.pointerId);
+        if (!isCameraRunning) drawFrameAndOverlay();
+      }
+    });
+
+    overlayCanvas.addEventListener("pointermove", (e) => {
+      if (draggingIdx === -1) return;
+      normCorners[draggingIdx] = getPointerNormPos(e);
+      if (!isCameraRunning) drawFrameAndOverlay();
+    });
+
+    overlayCanvas.addEventListener("pointerup", () => {
+      if (draggingIdx !== -1) {
+        draggingIdx = -1;
+        saveCorners();
+        if (!isCameraRunning) drawFrameAndOverlay();
+      }
+    });
+    function fitLineRansac(points, isXofY, thresh = 3.0) {
+      if (points.length < 10) return null;
+      let bestInliers = [];
+      const trials = Math.min(80, points.length * 2);
+      for (let t = 0; t < trials; t++) {
+        const p1 = points[Math.floor(Math.random() * points.length)];
+        const p2 = points[Math.floor(Math.random() * points.length)];
+        const indep1 = isXofY ? p1.y : p1.x, dep1 = isXofY ? p1.x : p1.y;
+        const indep2 = isXofY ? p2.y : p2.x, dep2 = isXofY ? p2.x : p2.y;
+        if (Math.abs(indep2 - indep1) < 15) continue;
+        const slope = (dep2 - dep1) / (indep2 - indep1);
+        const intercept = dep1 - slope * indep1;
+        const inliers = [];
+        for (const p of points) {
+          const ind = isXofY ? p.y : p.x, dep = isXofY ? p.x : p.y;
+          if (Math.abs(dep - (slope * ind + intercept)) <= thresh) inliers.push(p);
+        }
+        if (inliers.length > bestInliers.length) bestInliers = inliers;
+      }
+      if (bestInliers.length < 8) return null;
+      let sumI = 0, sumD = 0, sumII = 0, sumID = 0;
+      for (const p of bestInliers) {
+        const ind = isXofY ? p.y : p.x, dep = isXofY ? p.x : p.y;
+        sumI += ind; sumD += dep; sumII += ind * ind; sumID += ind * dep;
+      }
+      const n = bestInliers.length;
+      const denom = n * sumII - sumI * sumI || 1e-6;
+      const slope = (n * sumID - sumI * sumD) / denom;
+      const intercept = (sumD - slope * sumI) / n;
+      return { slope, intercept, isXofY };
+    }
+
+    function intersectLines(vertLine, horizLine) {
+      const a = vertLine.slope, b = vertLine.intercept;
+      const c = horizLine.slope, d = horizLine.intercept;
+      const denom = 1 - a * c;
+      if (Math.abs(denom) < 1e-5) return null;
+      const y = (c * b + d) / denom;
+      return { x: a * y + b, y };
+    }
+
+    function computeHomographyFromUnitSquare(pts) {
+      const x0 = pts[0].x, y0 = pts[0].y, x1 = pts[1].x, y1 = pts[1].y;
+      const x2 = pts[2].x, y2 = pts[2].y, x3 = pts[3].x, y3 = pts[3].y;
+      const dx1 = x1 - x2, dx2 = x3 - x2, dx3 = x0 - x1 + x2 - x3;
+      const dy1 = y1 - y2, dy2 = y3 - y2, dy3 = y0 - y1 + y2 - y3;
+      const det = dx1 * dy2 - dx2 * dy1 || 1e-6;
+      const g = (dx3 * dy2 - dx2 * dy3) / det;
+      const h = (dx1 * dy3 - dx3 * dy1) / det;
+      return { a: x1 - x0 + g * x1, b: x3 - x0 + h * x3, c: x0, d: y1 - y0 + g * y1, e: y3 - y0 + h * y3, f: y0, g, h };
+    }
+
+    function mapUnitPoint(H, nx, ny) {
+      const denom = 1 + H.g * nx + H.h * ny;
+      return { x: (H.a * nx + H.b * ny + H.c) / denom, y: (H.d * nx + H.e * ny + H.f) / denom };
+    }
+
+    btnAutoCorners.addEventListener("click", () => {
+      if (!isCameraRunning && !staticImage) {
+        statusBar.textContent = "先に「カメラ起動」または「写真テスト」で盤面を映してください。";
+        return;
+      }
+      updateSourceCanvas();
+      const sw = srcCanvas.width, sh = srcCanvas.height;
+      const scale = 360 / Math.max(sw, sh);
+      const dw = Math.round(sw * scale), dh = Math.round(sh * scale);
+
+      const tmpC = document.createElement("canvas");
+      tmpC.width = dw; tmpC.height = dh;
+      const tctx = tmpC.getContext("2d");
+      tctx.drawImage(srcCanvas, 0, 0, dw, dh);
+      const imgData = tctx.getImageData(0, 0, dw, dh).data;
+
+      const scores = new Float32Array(dw * dh);
+      const hist = new Int32Array(256);
+      for (let i = 0; i < dw * dh; i++) {
+        const r = imgData[i * 4], g = imgData[i * 4 + 1], b = imgData[i * 4 + 2];
+        const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+        const warm = Math.max(0, r - b) * 0.45 + Math.max(0, g - b) * 0.2;
+        const s = Math.min(255, Math.max(0, Math.round(lum + warm)));
+        scores[i] = s; hist[s]++;
+      }
+
+      let total = dw * dh, sumAll = 0;
+      for (let i = 0; i < 256; i++) sumAll += i * hist[i];
+      let sumB = 0, wB = 0, maxVar = 0, thresh = 128;
+      for (let t = 0; t < 256; t++) {
+        wB += hist[t];
+        if (wB === 0) continue;
+        const wF = total - wB;
+        if (wF === 0) break;
+        sumB += t * hist[t];
+        const mB = sumB / wB, mF = (sumAll - sumB) / wF;
+        const v = wB * wF * (mB - mF) * (mB - mF);
+        if (v > maxVar) { maxVar = v; thresh = t; }
+      }
+
+      const visited = new Uint8Array(dw * dh);
+      let bestComp = [];
+      const queue = new Int32Array(dw * dh);
+      for (let y = 2; y < dh - 2; y++) {
+        for (let x = 2; x < dw - 2; x++) {
+          const idx = y * dw + x;
+          if (visited[idx] || scores[idx] < thresh) continue;
+          let head = 0, tail = 0;
+          queue[tail++] = idx; visited[idx] = 1;
+          const comp = [];
+          while (head < tail) {
+            const cur = queue[head++];
+            comp.push(cur);
+            for (const nb of [cur - 1, cur + 1, cur - dw, cur + dw]) {
+              const nx = nb % dw, ny = (nb / dw) | 0;
+              if (nx <= 1 || nx >= dw - 2 || ny <= 1 || ny >= dh - 2) continue;
+              if (!visited[nb] && scores[nb] >= thresh) { visited[nb] = 1; queue[tail++] = nb; }
+            }
+          }
+          if (comp.length > bestComp.length) bestComp = comp;
+        }
+      }
+
+      if (bestComp.length < dw * dh * 0.12) {
+        statusBar.textContent = "⚠️ 自動検出できませんでした。赤い4隅の丸を指で盤の角に合わせてください。";
+        return;
+      }
+
+      const mask = new Uint8Array(dw * dh);
+      let minX = dw, maxX = 0, minY = dh, maxY = 0;
+      for (const idx of bestComp) {
+        mask[idx] = 1;
+        const x = idx % dw, y = (idx / dw) | 0;
+        if (x < minX) minX = x; if (x > maxX) maxX = x;
+        if (y < minY) minY = y; if (y > maxY) maxY = y;
+      }
+
+      const leftPts = [], rightPts = [];
+      const yStart = Math.round(minY + (maxY - minY) * 0.12);
+      const yEnd = Math.round(maxY - (maxY - minY) * 0.12);
+      for (let y = yStart; y <= yEnd; y++) {
+        let lx = -1, rx = -1;
+        for (let x = minX; x <= maxX; x++) { if (mask[y * dw + x]) { lx = x; break; } }
+        for (let x = maxX; x >= minX; x--) { if (mask[y * dw + x]) { rx = x; break; } }
+        if (lx !== -1 && rx !== -1 && rx - lx > 40) { leftPts.push({ x: lx, y }); rightPts.push({ x: rx, y }); }
+      }
+
+      const leftLine = fitLineRansac(leftPts, true, 3.0);
+      const rightLine = fitLineRansac(rightPts, true, 3.0);
+      if (!leftLine || !rightLine) return;
+
+      const topPts = [], botPts = [];
+      const midY = (minY + maxY) * 0.5;
+      const xLeftMid = leftLine.slope * midY + leftLine.intercept;
+      const xRightMid = rightLine.slope * midY + rightLine.intercept;
+      const xStart = Math.max(minX, Math.round(xLeftMid + (xRightMid - xLeftMid) * 0.12));
+      const xEnd = Math.min(maxX, Math.round(xRightMid - (xRightMid - xLeftMid) * 0.12));
+
+      for (let x = xStart; x <= xEnd; x++) {
+        let ty = -1, by = -1;
+        for (let y = minY; y <= maxY; y++) { if (mask[y * dw + x]) { ty = y; break; } }
+        for (let y = maxY; y >= minY; y--) { if (mask[y * dw + x]) { by = y; break; } }
+        if (ty !== -1 && by !== -1 && by - ty > 40) { topPts.push({ x, y: ty }); botPts.push({ x, y: by }); }
+      }
+
+      const topLine = fitLineRansac(topPts, false, 3.0);
+      const botLine = fitLineRansac(botPts, false, 3.0);
+      if (!topLine || !botLine) return;
+
+      const tl = intersectLines(leftLine, topLine);
+      const tr = intersectLines(rightLine, topLine);
+      const br = intersectLines(rightLine, botLine);
+      const bl = intersectLines(leftLine, botLine);
+      if (!tl || !tr || !br || !bl) return;
+
+      const outerNorm = [tl, tr, br, bl].map(p => ({
+        x: Math.min(0.99, Math.max(0.01, p.x / dw)),
+        y: Math.min(0.99, Math.max(0.01, p.y / dh))
+      }));
+
+      const outerPixels = outerNorm.map(p => ({ x: p.x * sw, y: p.y * sh }));
+      const H = computeHomographyFromUnitSquare(outerPixels);
+      const gridSize = 400;
+      const srcData = sctx.getImageData(0, 0, sw, sh).data;
+      const gGray = new Float32Array(gridSize * gridSize);
+
+      for (let v = 0; v < gridSize; v++) {
+        const ny = v / gridSize;
+        for (let u = 0; u < gridSize; u++) {
+          const nx = u / gridSize;
+          const pt = mapUnitPoint(H, nx, ny);
+          const sx = Math.min(sw - 1, Math.max(0, Math.round(pt.x)));
+          const sy = Math.min(sh - 1, Math.max(0, Math.round(pt.y)));
+          const sIdx = (sy * sw + sx) * 4;
+          gGray[v * gridSize + u] = 0.299 * srcData[sIdx] + 0.587 * srcData[sIdx + 1] + 0.114 * srcData[sIdx + 2];
+        }
+      }
+
+      const vProf = new Float32Array(gridSize), hProf = new Float32Array(gridSize);
+      for (let y = 60; y < gridSize - 60; y++) {
+        for (let x = 6; x < gridSize - 6; x++) {
+          const avg = (gGray[y * gridSize + x - 5] + gGray[y * gridSize + x + 5]) * 0.5;
+          vProf[x] += Math.max(0, avg - gGray[y * gridSize + x]);
+        }
+      }
+      for (let x = 60; x < gridSize - 60; x++) {
+        for (let y = 6; y < gridSize - 6; y++) {
+          const avg = (gGray[(y - 5) * gridSize + x] + gGray[(y + 5) * gridSize + x]) * 0.5;
+          hProf[y] += Math.max(0, avg - gGray[y * gridSize + x]);
+        }
+      }
+
+      function findBestSpan(prof) {
+        let bestSc = -1e9, bestS = 16, bestE = gridSize - 16;
+        for (let s = 4; s <= 40; s++) {
+          for (let e = gridSize - 40; e <= gridSize - 4; e++) {
+            let sc = 0;
+            for (let k = 0; k <= 9; k++) {
+              const idx = Math.round(s + (e - s) * (k / 9));
+              let localMax = 0;
+              for (let d = -2; d <= 2; d++) {
+                const ii = Math.min(gridSize - 1, Math.max(0, idx + d));
+                if (prof[ii] > localMax) localMax = prof[ii];
+              }
+              sc += localMax;
+            }
+            if (sc > bestSc) { bestSc = sc; bestS = s; bestE = e; }
+          }
+        }
+        return [bestS / gridSize, bestE / gridSize];
+      }
+
+      const [u0, u1] = findBestSpan(vProf);
+      const [v0, v1] = findBestSpan(hProf);
+      const refinedUnit = [{ x: u0, y: v0 }, { x: u1, y: v0 }, { x: u1, y: v1 }, { x: u0, y: v1 }];
+
+      normCorners = refinedUnit.map(up => {
+        const pt = mapUnitPoint(H, up.x, up.y);
+        return {
+          x: Math.min(0.99, Math.max(0.01, pt.x / sw)),
+          y: Math.min(0.99, Math.max(0.01, pt.y / sh))
+        };
+      });
+      saveCorners();
+      if (!isCameraRunning) drawFrameAndOverlay();
+      statusBar.textContent = "✅ 将棋盤の4隅を自動検出しました！赤線がマス目に合っていれば「自動対局スタート」を押してください。";
+    });
+
+    function warpPerspectiveTo900() {
+      updateSourceCanvas();
+      const sw = srcCanvas.width, sh = srcCanvas.height;
+      const srcData = sctx.getImageData(0, 0, sw, sh).data;
+      const pts = getOrderedCornerPixels(sw, sh);
+      const H = computeHomographyFromUnitSquare(pts);
+
+      const outImg = wctx.createImageData(900, 900);
+      const dst = outImg.data;
+      for (let v = 0; v < 900; v++) {
+        const ny = v / 900;
+        for (let u = 0; u < 900; u++) {
+          const nx = u / 900;
+          const denom = 1 + H.g * nx + H.h * ny;
+          const sx = Math.min(sw - 1, Math.max(0, Math.round((H.a * nx + H.b * ny + H.c) / denom)));
+          const sy = Math.min(sh - 1, Math.max(0, Math.round((H.d * nx + H.e * ny + H.f) / denom)));
+          const sIdx = (sy * sw + sx) * 4;
+          const dIdx = (v * 900 + u) * 4;
+          dst[dIdx] = srcData[sIdx];
+          dst[dIdx + 1] = srcData[sIdx + 1];
+          dst[dIdx + 2] = srcData[sIdx + 2];
+          dst[dIdx + 3] = 255;
+        }
+      }
+      wctx.putImageData(outImg, 0, 0);
+
+      wctx.strokeStyle = "rgba(255, 0, 0, 0.7)";
+      wctx.lineWidth = 3;
+      for (let i = 1; i < 9; i++) {
+        wctx.beginPath(); wctx.moveTo(i * 100, 0); wctx.lineTo(i * 100, 900); wctx.stroke();
+        wctx.beginPath(); wctx.moveTo(0, i * 100); wctx.lineTo(900, i * 100); wctx.stroke();
+      }
+      return new Uint8ClampedArray(dst);
+    }
+
+    // 影で暗くなっても不変な「局所正規化エッジ勾配＋正規化色度」マップ＆肌色ピクセル数算出
+    function computeShadowFreeFeature180(rawR, rawG, rawB) {
+      const lum = new Float32Array(180 * 180);
+      const chromaDiff = new Float32Array(180 * 180);
+      let skinCount = 0;
+
+      for (let i = 0; i < 180 * 180; i++) {
+        const r = rawR[i], g = rawG[i], b = rawB[i];
+        const l = 0.299 * r + 0.587 * g + 0.114 * b;
+        lum[i] = l;
+        const sum = r + g + b + 35.0;
+        chromaDiff[i] = ((r - g) / sum) * 255.0;
+
+        // 肌色（指・手・腕）の判定
+        if (l > 55 && l < 245 && (r - g) > 18 && (r - b) > 32 && (r - g) > (g - b) * 1.15) {
+          skinCount++;
+        }
+      }
+
+      const feat = new Float32Array(180 * 180);
+      for (let y = 0; y < 180; y++) {
+        const yUp = y > 0 ? y - 1 : 0;
+        const yDn = y < 179 ? y + 1 : 179;
+        const row = y * 180, up = yUp * 180, dn = yDn * 180;
+        for (let x = 0; x < 180; x++) {
+          const xLt = x > 0 ? x - 1 : 0;
+          const xRt = x < 179 ? x + 1 : 179;
+          const denom = lum[row + x] + 25.0;
+          const dx = ((lum[row + xRt] - lum[row + xLt]) / denom) * 180.0;
+          const dy = ((lum[dn + x] - lum[up + x]) / denom) * 180.0;
+          const grad = Math.hypot(dx, dy);
+          feat[row + x] = grad + chromaDiff[row + x] * 1.6;
+        }
+      }
+      return { feat, skinCount };
+    }
+
+    function sampleShadowFreeFrame180() {
+      updateSourceCanvas();
+      const sw = srcCanvas.width, sh = srcCanvas.height;
+      const srcData = sctx.getImageData(0, 0, sw, sh).data;
+      const pts = getOrderedCornerPixels(sw, sh);
+      const H = computeHomographyFromUnitSquare(pts);
+
+      const rawR = new Float32Array(180 * 180);
+      const rawG = new Float32Array(180 * 180);
+      const rawB = new Float32Array(180 * 180);
+      for (let v = 0; v < 180; v++) {
+        const ny = (v + 0.5) / 180;
+        for (let u = 0; u < 180; u++) {
+          const nx = (u + 0.5) / 180;
+          const denom = 1 + H.g * nx + H.h * ny;
+          const sx = Math.min(sw - 1, Math.max(0, Math.round((H.a * nx + H.b * ny + H.c) / denom)));
+          const sy = Math.min(sh - 1, Math.max(0, Math.round((H.d * nx + H.e * ny + H.f) / denom)));
+          const sIdx = (sy * sw + sx) * 4;
+          const idx = v * 180 + u;
+          rawR[idx] = srcData[sIdx];
+          rawG[idx] = srcData[sIdx + 1];
+          rawB[idx] = srcData[sIdx + 2];
+        }
+      }
+      return computeShadowFreeFeature180(rawR, rawG, rawB);
+    }
+
+    function extractNormalizedGray180(warpedRgba) {
+      const rawR = new Float32Array(180 * 180);
+      const rawG = new Float32Array(180 * 180);
+      const rawB = new Float32Array(180 * 180);
+      for (let y = 0; y < 180; y++) {
+        const sy = y * 5 + 2;
+        for (let x = 0; x < 180; x++) {
+          const sx = x * 5 + 2;
+          const idx = (sy * 900 + sx) * 4;
+          const dIdx = y * 180 + x;
+          rawR[dIdx] = warpedRgba[idx];
+          rawG[dIdx] = warpedRgba[idx + 1];
+          rawB[dIdx] = warpedRgba[idx + 2];
+        }
+      }
+      return computeShadowFreeFeature180(rawR, rawG, rawB).feat;
+    }
+
+    function meanAbsDiff(g1, g2) {
+      let sum = 0;
+      for (let i = 0; i < g1.length; i++) sum += Math.abs(g1[i] - g2[i]);
+      return sum / g1.length;
+    }
+
+    function analyzeCellExcess(curGray180, refGray180) {
+      const diffs = new Float32Array(81);
+      const cellPix = new Float32Array(144);
+      for (let r = 0; r < 9; r++) {
+        for (let c = 0; c < 9; c++) {
+          let k = 0;
+          for (let y = r * 20 + 4; y < (r + 1) * 20 - 4; y++) {
+            for (let x = c * 20 + 4; x < (c + 1) * 20 - 4; x++) {
+              cellPix[k++] = Math.abs(curGray180[y * 180 + x] - refGray180[y * 180 + x]);
+            }
+          }
+          cellPix.sort();
+          let bodySum = 0;
+          for (let i = 84; i < 132; i++) bodySum += cellPix[i];
+          diffs[r * 9 + c] = bodySum / 48;
+        }
+      }
+      const sorted = Array.from(diffs).sort((a, b) => b - a);
+      const med = sorted[40];
+      return {
+        top1Excess: Math.max(0, sorted[0] - med),
+        top2Excess: Math.max(0, sorted[1] - med),
+        top3Excess: Math.max(0, sorted[2] - med),
+        top4Excess: Math.max(0, sorted[3] - med),
+        top8Excess: Math.max(0, sorted[7] - med)
+      };
+    }
+
+    let cachedTensorData = null;
+    let cachedTensorRgba = null;
+    let lastAiMs = 0;
+
+    function resetTensorCache() {
+      cachedTensorData = null;
+      cachedTensorRgba = null;
+    }
+
+    async function predictBoardProbs(warpedRgba) {
+      const t0 = performance.now();
+      const mean = [0.485, 0.456, 0.406], std = [0.229, 0.224, 0.225];
+      const planeSize = 128 * 128, cellStride = 3 * planeSize;
+      if (!cachedTensorData) {
+        cachedTensorData = new Float32Array(81 * cellStride);
+      }
+
+      let cellIdx = 0;
+      for (let rIdx = 0; rIdx < 9; rIdx++) {
+        for (let cIdx = 0; cIdx < 9; cIdx++) {
+          const y1 = Math.max(0, rIdx * 100 - 6), y2 = Math.min(900, (rIdx + 1) * 100 + 6);
+          const x1 = Math.max(0, cIdx * 100 - 6), x2 = Math.min(900, (cIdx + 1) * 100 + 6);
+
+          // 前回と同じ画素ならこのマスのテンソル変換をスキップ
+          let cellChanged = !cachedTensorRgba;
+          if (!cellChanged) {
+            for (let sy = y1 + 12; sy < y2 - 12 && !cellChanged; sy += 16) {
+              for (let sx = x1 + 12; sx < x2 - 12; sx += 16) {
+                const pIdx = (sy * 900 + sx) * 4;
+                if (
+                  Math.abs(warpedRgba[pIdx] - cachedTensorRgba[pIdx]) > 3 ||
+                  Math.abs(warpedRgba[pIdx + 1] - cachedTensorRgba[pIdx + 1]) > 3 ||
+                  Math.abs(warpedRgba[pIdx + 2] - cachedTensorRgba[pIdx + 2]) > 3
+                ) {
+                  cellChanged = true;
+                  break;
+                }
+              }
+            }
+          }
+
+          if (cellChanged) {
+            const cw = x2 - x1, ch = y2 - y1, baseOffset = cellIdx * cellStride;
+            for (let ty = 0; ty < 128; ty++) {
+              const sy = Math.min(899, y1 + Math.floor((ty + 0.5) * ch / 128));
+              for (let tx = 0; tx < 128; tx++) {
+                const sx = Math.min(899, x1 + Math.floor((tx + 0.5) * cw / 128));
+                const pIdx = (sy * 900 + sx) * 4, pixOffset = ty * 128 + tx;
+                cachedTensorData[baseOffset + pixOffset] = (warpedRgba[pIdx] / 255.0 - mean[0]) / std[0];
+                cachedTensorData[baseOffset + planeSize + pixOffset] = (warpedRgba[pIdx + 1] / 255.0 - mean[1]) / std[1];
+                cachedTensorData[baseOffset + 2 * planeSize + pixOffset] = (warpedRgba[pIdx + 2] / 255.0 - mean[2]) / std[2];
+              }
+            }
+          }
+          cellIdx++;
+        }
+      }
+      cachedTensorRgba = new Uint8ClampedArray(warpedRgba);
+
+      const inputTensor = new ort.Tensor("float32", cachedTensorData, [81, 3, 128, 128]);
+      const results = await session.run({ input: inputTensor });
+      const logits = results.output.data, numClasses = classes.length;
+      const grid = [];
+      for (let rIdx = 0; rIdx < 9; rIdx++) {
+        const row = [];
+        for (let cIdx = 0; cIdx < 9; cIdx++) {
+          const i = rIdx * 9 + cIdx;
+          let maxLogit = -Infinity;
+          for (let c = 0; c < numClasses; c++) if (logits[i * numClasses + c] > maxLogit) maxLogit = logits[i * numClasses + c];
+          let sumExp = 0;
+          for (let c = 0; c < numClasses; c++) sumExp += Math.exp(logits[i * numClasses + c] - maxLogit);
+          let bestCls = "empty", bestProb = -1;
+          const probDict = {};
+          for (let c = 0; c < numClasses; c++) {
+            const p = Math.exp(logits[i * numClasses + c] - maxLogit) / sumExp;
+            probDict[classes[c]] = p;
+            if (p > bestProb) { bestProb = p; bestCls = classes[c]; }
+          }
+          row.push({ bestCls, probs: probDict });
+        }
+        grid.push(row);
+      }
+      lastAiMs = performance.now() - t0;
+      return grid;
+    }
+
+    function computeRawCellDiffs(befRgba, aftRgba) {
+      const fBef = extractNormalizedGray180(befRgba);
+      const fAft = extractNormalizedGray180(aftRgba);
+      const rawDiffs = new Float32Array(81);
+      const cellPix = new Float32Array(196);
+      for (let rIdx = 0; rIdx < 9; rIdx++) {
+        for (let cIdx = 0; cIdx < 9; cIdx++) {
+          let k = 0;
+          for (let y = rIdx * 20 + 3; y < (rIdx + 1) * 20 - 3; y++) {
+            for (let x = cIdx * 20 + 3; x < (cIdx + 1) * 20 - 3; x++) {
+              cellPix[k++] = Math.abs(fBef[y * 180 + x] - fAft[y * 180 + x]);
+            }
+          }
+          cellPix.sort();
+          let topSum = 0;
+          for (let i = 110; i < 196; i++) topSum += cellPix[i];
+          rawDiffs[rIdx * 9 + cIdx] = topSum / 86;
+        }
+      }
+      return rawDiffs;
+    }
+
+    function isPathClear(board, fc, fr, tc, tr) {
+      const dc = tc === fc ? 0 : (tc > fc ? 1 : -1), dr = tr === fr ? 0 : (tr > fr ? 1 : -1);
+      let c = fc + dc, r = fr + dr;
+      while (c !== tc || r !== tr) {
+        if (board[r - 1][9 - c] !== null) return false;
+        c += dc; r += dr;
+      }
+      return true;
+    }
+
+    function isLegalMove(board, piece, promoted, fc, fr, tc, tr, isSente) {
+      if (fc === tc && fr === tr) return false;
+      const target = board[tr - 1][9 - tc];
+      if (target && target.owner === (isSente ? "sente" : "gote")) return false;
+      const fwd = isSente ? -1 : 1, rRow = (tr - fr) * fwd, rCol = Math.abs(tc - fc);
+      const eff = (promoted && ["pawn", "lance", "knight", "silver"].includes(piece)) ? "gold" : piece;
+      if (eff === "pawn") return rCol === 0 && rRow === 1;
+      if (eff === "lance") return rCol === 0 && rRow > 0 && isPathClear(board, fc, fr, tc, tr);
+      if (eff === "knight") return rCol === 1 && rRow === 2;
+      if (eff === "silver") return (rRow === 1 && rCol <= 1) || (rRow === -1 && rCol === 1);
+      if (eff === "gold") return (rRow === 1 && rCol <= 1) || (rRow === 0 && rCol === 1) || (rRow === -1 && rCol === 0);
+      if (eff === "king") return Math.abs(tc - fc) <= 1 && Math.abs(tr - fr) <= 1;
+      if (eff === "rook") {
+        if (promoted && Math.abs(tc - fc) <= 1 && Math.abs(tr - fr) <= 1) return true;
+        return ((tc === fc && tr !== fr) || (tr === fr && tc !== fc)) && isPathClear(board, fc, fr, tc, tr);
+      }
+      if (eff === "bishop") {
+        if (promoted && Math.abs(tc - fc) <= 1 && Math.abs(tr - fr) <= 1) return true;
+        return (Math.abs(tc - fc) === Math.abs(tr - fr) && tc !== fc) && isPathClear(board, fc, fr, tc, tr);
+      }
+      return false;
+    }
+
+    function canPromote(piece, promoted, fromRow, toRow, isSente) {
+      if (promoted || piece === "gold" || piece === "king") return { can: false, must: false };
+      const inZone = isSente ? (fromRow <= 3 || toRow <= 3) : (fromRow >= 7 || toRow >= 7);
+      if (!inZone) return { can: false, must: false };
+      let must = false;
+      if ((piece === "pawn" || piece === "lance") && ((isSente && toRow === 1) || (!isSente && toRow === 9))) must = true;
+      if (piece === "knight" && ((isSente && toRow <= 2) || (!isSente && toRow >= 8))) must = true;
+      return { can: true, must };
+    }
+
+    function generateSfen(board, hands, isSente, moveCount) {
+      const rows = [];
+      for (let r = 0; r < 9; r++) {
+        let str = "", empty = 0;
+        for (let c = 0; c < 9; c++) {
+          const cell = board[r][c];
+          if (!cell) empty++;
+          else {
+            if (empty > 0) { str += empty; empty = 0; }
+            let ch = cell.owner === "sente" ? SFEN_MAP[cell.piece].toUpperCase() : SFEN_MAP[cell.piece].toLowerCase();
+            if (cell.promoted) ch = "+" + ch;
+            str += ch;
+          }
+        }
+        if (empty > 0) str += empty;
+        rows.push(str);
+      }
+      let handStr = "";
+      for (const [owner, isUp] of [["sente", true], ["gote", false]]) {
+        for (const p of HAND_ORDER) {
+          const cnt = hands[owner].filter(x => x === p).length;
+          if (cnt > 0) handStr += (cnt > 1 ? cnt : "") + (isUp ? SFEN_MAP[p].toUpperCase() : SFEN_MAP[p].toLowerCase());
+        }
+      }
+      return `${rows.join("/")} ${isSente ? "b" : "w"} ${handStr || "-"} ${moveCount + 1}`;
+    }
+
+    function applyMoveToState(moveObj, newWarpedRgba, newProbs) {
+      const turn = gameState.turn, isSente = turn === "sente", mark = isSente ? "▲" : "△";
+      const board = gameState.board, [tc, tr] = moveObj.to, piece = moveObj.piece;
+      const pKanji = moveObj.wasPromoted ? PROMOTED_NAMES[piece] : PIECE_NAMES[piece];
+      const isSameSq = gameState.lastTo && gameState.lastTo[0] === tc && gameState.lastTo[1] === tr;
+      const posStr = isSameSq ? `同 ` : `${ZENKAKU_NUMS[tc]}${KANJI_NUMS[tr]}`;
+      let moveJp, moveSfen;
+      if (moveObj.type === "drop") {
+        moveJp = `${mark}${posStr}${pKanji}打`;
+        moveSfen = `${SFEN_MAP[piece].toUpperCase()}*${tc}${tr}`;
+        const idx = gameState.hands[turn].indexOf(piece);
+        if (idx !== -1) gameState.hands[turn].splice(idx, 1);
+        board[tr - 1][9 - tc] = { owner: turn, piece, promoted: false };
+      } else {
+        const [fc, fr] = moveObj.from;
+        moveJp = `${mark}${posStr}${pKanji}${moveObj.promote ? "成" : ""}(${fc}${fr})`;
+        moveSfen = `${fc}${fr}${tc}${tr}${moveObj.promote ? "+" : ""}`;
+        const captured = board[tr - 1][9 - tc];
+        if (captured) gameState.hands[turn].push(captured.piece);
+        board[fr - 1][9 - fc] = null;
+        board[tr - 1][9 - tc] = { owner: turn, piece, promoted: moveObj.wasPromoted || moveObj.promote };
+        syncHandsFromSide(turn);
+      }
+      gameState.moveCount += 1;
+      gameState.turn = isSente ? "gote" : "sente";
+      gameState.lastTo = [tc, tr];
+      const nowMs = Date.now();
+      if (!gameState.startTime) gameState.startTime = nowMs;
+      if (!gameState.lastMoveTime) gameState.lastMoveTime = gameState.startTime;
+      if (!gameState.totalElapsed) gameState.totalElapsed = { sente: 0, gote: 0 };
+      const elapsedSec = Math.max(0, Math.round((nowMs - gameState.lastMoveTime) / 1000));
+      gameState.totalElapsed[turn] = (gameState.totalElapsed[turn] || 0) + elapsedSec;
+      gameState.lastMoveTime = nowMs;
+      gameState.endResult = null;
+
+      const videoSec = recStartTimeMs ? Math.max(0, Number(((nowMs - recStartTimeMs) / 1000).toFixed(1))) : null;
+      gameState.kifu.push({
+        num: gameState.moveCount, jp: moveJp, sfen: moveSfen,
+        boardSfen: generateSfen(board, gameState.hands, !isSente, gameState.moveCount),
+        elapsedSec,
+        totalSec: gameState.totalElapsed[turn],
+        videoSec
+      });
+      prevWarpedRgba = newWarpedRgba;
+      prevProbs = newProbs;
+      return moveJp;
+    }
+
+    function cloneBoard(board) {
+      return board.map(row => row.map(cell => cell ? { ...cell } : null));
+    }
+
+    function applyMoveOnTempBoard(board, moveObj, turn) {
+      const b = cloneBoard(board);
+      const [tc, tr] = moveObj.to;
+      if (moveObj.type === "drop") {
+        b[tr - 1][9 - tc] = { owner: turn, piece: moveObj.piece, promoted: false };
+      } else {
+        const [fc, fr] = moveObj.from;
+        b[fr - 1][9 - fc] = null;
+        b[tr - 1][9 - tc] = { owner: turn, piece: moveObj.piece, promoted: moveObj.wasPromoted || moveObj.promote };
+      }
+      return b;
+    }
+
+    function generateLegalMovesForTurn(board, hands, turn) {
+      const isSente = turn === "sente";
+      const list = [];
+      for (let fr = 1; fr <= 9; fr++) {
+        for (let fc = 1; fc <= 9; fc++) {
+          const cell = board[fr - 1][9 - fc];
+          if (!cell || cell.owner !== turn) continue;
+          for (let tr = 1; tr <= 9; tr++) {
+            for (let tc = 1; tc <= 9; tc++) {
+              if (!isLegalMove(board, cell.piece, cell.promoted, fc, fr, tc, tr, isSente)) continue;
+              const { can, must } = canPromote(cell.piece, cell.promoted, fr, tr, isSente);
+              for (const doProm of (must ? [true] : (can ? [false, true] : [false]))) {
+                list.push({ type: "move", from: [fc, fr], to: [tc, tr], piece: cell.piece, wasPromoted: cell.promoted, promote: doProm });
+              }
+            }
+          }
+        }
+      }
+      const uniqueHand = [...new Set(hands[turn])];
+      for (const dropPiece of uniqueHand) {
+        for (let tr = 1; tr <= 9; tr++) {
+          for (let tc = 1; tc <= 9; tc++) {
+            const trIdx = tr - 1, tcIdx = 9 - tc;
+            if (board[trIdx][tcIdx] !== null) continue;
+            if (dropPiece === "pawn") {
+              let hasPawn = false;
+              for (let r = 0; r < 9; r++) {
+                const cObj = board[r][tcIdx];
+                if (cObj && cObj.owner === turn && cObj.piece === "pawn" && !cObj.promoted) { hasPawn = true; break; }
+              }
+              if (hasPawn) continue;
+            }
+            if ((dropPiece === "pawn" || dropPiece === "lance") && ((isSente && tr === 1) || (!isSente && tr === 9))) continue;
+            if (dropPiece === "knight" && ((isSente && tr <= 2) || (!isSente && tr >= 8))) continue;
+            list.push({ type: "drop", from: null, to: [tc, tr], piece: dropPiece, wasPromoted: false, promote: false });
+          }
+        }
+      }
+      return list;
+    }
+
+    function computeCellLogLik(cell, probCell) {
+      const pEmpty = Math.min(0.99, Math.max(0.01, probCell.probs.empty));
+      if (!cell) return Math.log(pEmpty);
+      const pOcc = Math.min(0.99, Math.max(0.01, 1.0 - pEmpty));
+      const pPiece = Math.min(0.99, Math.max(0.005, probCell.probs[cell.piece] || 0.01));
+      const pMatch = cell.promoted
+        ? (0.85 * pOcc + 0.15 * (1.0 - pPiece))
+        : (0.65 * pOcc + 0.35 * pPiece);
+      return Math.log(Math.max(0.01, pMatch));
+    }
+
+    function computeBoardLogLikelihood(board, probsGrid) {
+      let total = 0;
+      for (let r = 0; r < 9; r++) {
+        for (let c = 0; c < 9; c++) {
+          total += computeCellLogLik(board[r][c], probsGrid[r][c]);
+        }
+      }
+      return total;
+    }
+
+    function evaluateCandidateBoard(nextBoard, changedIndices, probsAfter, llStay, rawDiffs, medDiff) {
+      const llNext = computeBoardLogLikelihood(nextBoard, probsAfter);
+      const llGain = llNext - llStay;
+
+      let changedDiffSum = 0;
+      let minChangedDiff = Infinity;
+      const changedSet = new Set(changedIndices);
+      for (const idx of changedIndices) {
+        changedDiffSum += rawDiffs[idx];
+        if (rawDiffs[idx] < minChangedDiff) minChangedDiff = rawDiffs[idx];
+      }
+      const avgChangedDiff = changedDiffSum / Math.max(1, changedIndices.length);
+
+      let maxUnchangedDiff = 0;
+      for (let i = 0; i < 81; i++) {
+        if (!changedSet.has(i) && rawDiffs[i] > maxUnchangedDiff) {
+          maxUnchangedDiff = rawDiffs[i];
+        }
+      }
+
+      const pixelBonus = Math.min(2.5, Math.max(-2.0, (avgChangedDiff - medDiff - 6.0) * 0.15));
+      const untouchedPenalty = maxUnchangedDiff > avgChangedDiff * 1.15 ? -1.8 : 0.0;
+      return {
+        score: llGain + pixelBonus + untouchedPenalty,
+        llGain,
+        minChangedDiff,
+        avgChangedDiff
+      };
+    }
+
+    async function recordMoveFromWarped(warpedRgba, requireStrictEvidence = false, ignorePixelGate = false) {
+      if (!prevWarpedRgba) return false;
+      const probsAfter = await predictBoardProbs(warpedRgba);
+      const rawDiffs = computeRawCellDiffs(prevWarpedRgba, warpedRgba);
+      const sortedDiffs = Array.from(rawDiffs).sort((a, b) => a - b);
+      const medDiff = sortedDiffs[40];
+
+      const llStay = computeBoardLogLikelihood(gameState.board, probsAfter);
+      const legalMoves = generateLegalMovesForTurn(gameState.board, gameState.hands, gameState.turn);
+      const scored = [];
+
+      let anyOwnPieceVacated = false;
+      for (let r = 0; r < 9; r++) {
+        for (let c = 0; c < 9; c++) {
+          const cell = gameState.board[r][c];
+          if (cell && cell.owner === gameState.turn) {
+            const idx = r * 9 + c;
+            if (probsAfter[r][c].probs.empty >= 0.45 && (ignorePixelGate || rawDiffs[idx] >= 3.5)) {
+              anyOwnPieceVacated = true;
+            }
+          }
+        }
+      }
+
+      for (const m of legalMoves) {
+        const nextBoard = applyMoveOnTempBoard(gameState.board, m, gameState.turn);
+        const dstR = m.to[1] - 1, dstC = 9 - m.to[0];
+        const dstIdx = dstR * 9 + dstC;
+        const destPa = probsAfter[dstR][dstC].probs;
+
+        if (m.type === "drop") {
+          if (requireStrictEvidence) {
+            if (anyOwnPieceVacated) continue;
+            if (prevProbs && prevProbs[dstR][dstC].probs.empty < 0.45) continue;
+            if (destPa.empty > 0.40 || (!ignorePixelGate && rawDiffs[dstIdx] < 4.5)) continue;
+            const pieceProb = destPa[m.piece] || 0;
+            if (pieceProb < 0.20 && probsAfter[dstR][dstC].bestCls !== m.piece) continue;
+          }
+          const ev = evaluateCandidateBoard(nextBoard, [dstIdx], probsAfter, llStay, rawDiffs, medDiff);
+          ev.score += (destPa[m.piece] || 0) * 1.4;
+          if (requireStrictEvidence && (ev.llGain < 0.95 || ev.score < 1.35)) continue;
+          scored.push({ move: m, ...ev });
+        } else {
+          const srcR = m.from[1] - 1, srcC = 9 - m.from[0];
+          const srcIdx = srcR * 9 + srcC;
+          const srcPa = probsAfter[srcR][srcC].probs;
+          const isCapture = gameState.board[dstR][dstC] !== null;
+
+          if (requireStrictEvidence) {
+            if (srcPa.empty < 0.35 || (!ignorePixelGate && rawDiffs[srcIdx] < 3.2)) continue;
+            if (destPa.empty > 0.50 || (!ignorePixelGate && rawDiffs[dstIdx] < 3.2)) continue;
+            if (isCapture && !ignorePixelGate && rawDiffs[dstIdx] < 4.0 && (destPa[m.piece] || 0) < 0.20) continue;
+          }
+          const ev = evaluateCandidateBoard(nextBoard, [srcIdx, dstIdx], probsAfter, llStay, rawDiffs, medDiff);
+          if (requireStrictEvidence && (ev.llGain < 0.85 || ev.score < 1.20)) continue;
+          scored.push({ move: m, ...ev });
+        }
+      }
+
+      scored.sort((a, b) => b.score - a.score);
+
+      if (scored.length > 0) {
+        const best = scored[0];
+        historyStack.push({
+          gameState: JSON.parse(JSON.stringify(gameState)),
+          prevWarpedRgba: new Uint8ClampedArray(prevWarpedRgba),
+          prevProbs,
+          settledGray: settledGray ? new Float32Array(settledGray) : null
+        });
+        const moveJp = applyMoveToState(best.move, warpedRgba, probsAfter);
+        settledGray = extractNormalizedGray180(warpedRgba);
+        prevGray = new Float32Array(settledGray);
+        renderGameUI();
+        statusBar.textContent = `✅ ${gameState.moveCount}手目 記録完了：${moveJp} (${Math.round(lastAiMs)}ms / 尤度:+${best.llGain.toFixed(1)})`;
+        return true;
+      }
+
+      if (requireStrictEvidence) {
+        const nextTurn = gameState.turn === "sente" ? "gote" : "sente";
+        const topMoves1 = legalMoves
+          .filter(m => ignorePixelGate || rawDiffs[(m.to[1] - 1) * 9 + (9 - m.to[0])] >= 3.2)
+          .slice(0, 28);
+
+        let bestPair = null;
+        let bestPairScore = -Infinity;
+        let bestPairGain = 0;
+
+        for (const m1 of topMoves1) {
+          const b1 = applyMoveOnTempBoard(gameState.board, m1, gameState.turn);
+          const h1 = { sente: [...gameState.hands.sente], gote: [...gameState.hands.gote] };
+          if (m1.type === "drop") {
+            const idx = h1[gameState.turn].indexOf(m1.piece);
+            if (idx !== -1) h1[gameState.turn].splice(idx, 1);
+          } else {
+            const cap1 = gameState.board[m1.to[1] - 1][9 - m1.to[0]];
+            if (cap1) h1[gameState.turn].push(cap1.piece);
+          }
+
+          const moves2 = generateLegalMovesForTurn(b1, h1, nextTurn);
+          for (const m2 of moves2) {
+            const d2Idx = (m2.to[1] - 1) * 9 + (9 - m2.to[0]);
+            if (!ignorePixelGate && rawDiffs[d2Idx] < 3.2) continue;
+            const b2 = applyMoveOnTempBoard(b1, m2, nextTurn);
+            const changedSet = new Set([
+              ...(m1.type === "move" ? [(m1.from[1] - 1) * 9 + (9 - m1.from[0])] : []),
+              (m1.to[1] - 1) * 9 + (9 - m1.to[0]),
+              ...(m2.type === "move" ? [(m2.from[1] - 1) * 9 + (9 - m2.from[0])] : []),
+              d2Idx
+            ]);
+            const ev2 = evaluateCandidateBoard(b2, Array.from(changedSet), probsAfter, llStay, rawDiffs, medDiff);
+            if (ev2.llGain > 2.2 && ev2.score > bestPairScore) {
+              bestPairScore = ev2.score;
+              bestPairGain = ev2.llGain;
+              bestPair = [m1, m2];
+            }
+          }
+        }
+
+        if (bestPair && bestPairScore > 2.6) {
+          historyStack.push({
+            gameState: JSON.parse(JSON.stringify(gameState)),
+            prevWarpedRgba: new Uint8ClampedArray(prevWarpedRgba),
+            prevProbs,
+            settledGray: settledGray ? new Float32Array(settledGray) : null
+          });
+          const jp1 = applyMoveToState(bestPair[0], warpedRgba, probsAfter);
+          const jp2 = applyMoveToState(bestPair[1], warpedRgba, probsAfter);
+          settledGray = extractNormalizedGray180(warpedRgba);
+          prevGray = new Float32Array(settledGray);
+          renderGameUI();
+          statusBar.textContent = `⚡ 早指し2手連続記録：${jp1} → ${jp2} (尤度:+${bestPairGain.toFixed(1)})`;
+          return true;
+        }
+      }
+      return false;
+    }
+
+    let isReconciling = false;
+    let lastVerifiedMoveCount = -1;
+
+    function getBoardMismatches(board, probsGrid) {
+      const mismatches = [];
+      for (let r = 0; r < 9; r++) {
+        for (let c = 0; c < 9; c++) {
+          const cell = board[r][c];
+          const pCell = probsGrid[r][c];
+          const pEmpty = pCell.probs.empty;
+          if (cell && pEmpty > 0.72) {
+            mismatches.push({ r, c, type: "missing_piece" });
+          } else if (!cell && pEmpty < 0.22) {
+            mismatches.push({ r, c, type: "extra_piece" });
+          } else if (cell && !cell.promoted && pEmpty < 0.35) {
+            const pExpected = pCell.probs[cell.piece] || 0;
+            const pBest = pCell.probs[pCell.bestCls] || 0;
+            if (pCell.bestCls !== "empty" && pCell.bestCls !== cell.piece && pBest > 0.78 && pExpected < 0.08) {
+              mismatches.push({ r, c, type: "wrong_piece" });
+            }
+          }
+        }
+      }
+      return mismatches;
+    }
+
+    async function reconcileBoardWithCamera(manualTrigger = false) {
+      if (!session || isReconciling || isProcessingQueue) return;
+      isReconciling = true;
+      lastVerifiedMoveCount = gameState.moveCount;
+      try {
+        const warpedRgba = warpPerspectiveTo900();
+        const probsNow = await predictBoardProbs(warpedRgba);
+        const curMismatches = getBoardMismatches(gameState.board, probsNow);
+
+        if (curMismatches.length === 0) {
+          if (manualTrigger) statusBar.textContent = "✅ カメラ盤面と現在の記録盤面は81マスすべて一致しています！";
+          return;
+        }
+
+        // 0. まず「未記録の手（1手目を含む）」が盤上に存在するかフォワード補完チェック
+        const forwardOk = await recordMoveFromWarped(warpedRgba, true, true);
+        if (forwardOk) {
+          lastVerifiedMoveCount = gameState.moveCount;
+          return;
+        }
+
+        if (historyStack.length === 0) {
+          if (manualTrigger) statusBar.textContent = `⚠️ 盤面に${curMismatches.length}マスの差異がありますが、開始局面からの合法手と一致しませんでした。`;
+          return;
+        }
+
+        const llCur = computeBoardLogLikelihood(gameState.board, probsNow);
+
+        // 1. 1手前を巻き戻して再探索
+        const snap1 = historyStack[historyStack.length - 1];
+        const moves1 = generateLegalMovesForTurn(snap1.gameState.board, snap1.gameState.hands, snap1.gameState.turn);
+        let best1 = null;
+        let best1LL = llCur + 1.2;
+        let best1Mis = curMismatches.length;
+
+        for (const m1 of moves1) {
+          const b1 = applyMoveOnTempBoard(snap1.gameState.board, m1, snap1.gameState.turn);
+          const mis1 = getBoardMismatches(b1, probsNow);
+          if (mis1.length >= best1Mis && mis1.length > 0) continue;
+          const ll1 = computeBoardLogLikelihood(b1, probsNow);
+          if (ll1 > best1LL && mis1.length <= best1Mis) {
+            best1LL = ll1;
+            best1Mis = mis1.length;
+            best1 = m1;
+          }
+        }
+
+        if (best1) {
+          historyStack.pop();
+          gameState = JSON.parse(JSON.stringify(snap1.gameState));
+          prevWarpedRgba = new Uint8ClampedArray(snap1.prevWarpedRgba);
+          prevProbs = snap1.prevProbs;
+
+          historyStack.push({
+            gameState: JSON.parse(JSON.stringify(gameState)),
+            prevWarpedRgba: new Uint8ClampedArray(prevWarpedRgba),
+            prevProbs,
+            settledGray: snap1.settledGray ? new Float32Array(snap1.settledGray) : null
+          });
+          const fixedJp = applyMoveToState(best1, warpedRgba, probsNow);
+          settledGray = extractNormalizedGray180(warpedRgba);
+          prevGray = new Float32Array(settledGray);
+          lastVerifiedMoveCount = gameState.moveCount;
+          renderGameUI();
+          statusBar.textContent = `🔧 盤面静止照合で1手前の棋譜を自動修正しました：${fixedJp}`;
+          return;
+        }
+
+        // 2. 2手前まで巻き戻して2手連続ルートを再探索
+        if (historyStack.length >= 2) {
+          const snap2 = historyStack[historyStack.length - 2];
+          const nextTurn = snap2.gameState.turn === "sente" ? "gote" : "sente";
+          const allM1 = generateLegalMovesForTurn(snap2.gameState.board, snap2.gameState.hands, snap2.gameState.turn);
+
+          const filteredM1 = allM1.filter(m => {
+            const dR = m.to[1] - 1, dC = 9 - m.to[0];
+            const cell2 = snap2.gameState.board[dR][dC];
+            const pEmpty = probsNow[dR][dC].probs.empty;
+            if (!cell2 && pEmpty < 0.65) return true;
+            if (m.type === "move") {
+              const sR = m.from[1] - 1, sC = 9 - m.from[0];
+              if (probsNow[sR][sC].probs.empty > 0.35) return true;
+            }
+            return false;
+          }).slice(0, 32);
+
+          let bestPair = null;
+          let best2LL = llCur + 2.0;
+          let best2Mis = curMismatches.length;
+
+          for (const m1 of filteredM1) {
+            const b1 = applyMoveOnTempBoard(snap2.gameState.board, m1, snap2.gameState.turn);
+            const h1 = { sente: [...snap2.gameState.hands.sente], gote: [...snap2.gameState.hands.gote] };
+            if (m1.type === "drop") {
+              const idx = h1[snap2.gameState.turn].indexOf(m1.piece);
+              if (idx !== -1) h1[snap2.gameState.turn].splice(idx, 1);
+            } else {
+              const cap1 = snap2.gameState.board[m1.to[1] - 1][9 - m1.to[0]];
+              if (cap1) h1[snap2.gameState.turn].push(cap1.piece);
+            }
+
+            const allM2 = generateLegalMovesForTurn(b1, h1, nextTurn);
+            for (const m2 of allM2) {
+              const b2 = applyMoveOnTempBoard(b1, m2, nextTurn);
+              const mis2 = getBoardMismatches(b2, probsNow);
+              if (mis2.length >= best2Mis && mis2.length > 0) continue;
+              const ll2 = computeBoardLogLikelihood(b2, probsNow);
+              if (ll2 > best2LL && mis2.length <= best2Mis) {
+                best2LL = ll2;
+                best2Mis = mis2.length;
+                bestPair = [m1, m2];
+              }
+            }
+          }
+
+          if (bestPair) {
+            historyStack.pop();
+            historyStack.pop();
+            gameState = JSON.parse(JSON.stringify(snap2.gameState));
+            prevWarpedRgba = new Uint8ClampedArray(snap2.prevWarpedRgba);
+            prevProbs = snap2.prevProbs;
+
+            historyStack.push({
+              gameState: JSON.parse(JSON.stringify(gameState)),
+              prevWarpedRgba: new Uint8ClampedArray(prevWarpedRgba),
+              prevProbs,
+              settledGray: snap2.settledGray ? new Float32Array(snap2.settledGray) : null
+            });
+            const jp1 = applyMoveToState(bestPair[0], warpedRgba, probsNow);
+            const jp2 = applyMoveToState(bestPair[1], warpedRgba, probsNow);
+            settledGray = extractNormalizedGray180(warpedRgba);
+            prevGray = new Float32Array(settledGray);
+            lastVerifiedMoveCount = gameState.moveCount;
+            renderGameUI();
+            statusBar.textContent = `🔧 盤面静止照合で2手前からの棋譜を自動修正しました：${jp1} → ${jp2}`;
+            return;
+          }
+        }
+
+        if (manualTrigger) {
+          statusBar.textContent = `⚠️ 盤面に${curMismatches.length}マスの差異がありますが、一致ルートが見つかりませんでした。`;
+        }
+      } finally {
+        isReconciling = false;
+      }
+    }
+
+    document.getElementById("btnVerifyBoard").addEventListener("click", () => {
+      reconcileBoardWithCamera(true);
+    });
+
+    function formatKifTime(elapsedSec, totalSec) {
+      const e = Math.max(0, Math.floor(elapsedSec || 0));
+      const t = Math.max(0, Math.floor(totalSec || 0));
+      const em = Math.floor(e / 60);
+      const es = String(e % 60).padStart(2, "0");
+      const th = String(Math.floor(t / 3600)).padStart(2, "0");
+      const tm = String(Math.floor((t % 3600) / 60)).padStart(2, "0");
+      const ts = String(t % 60).padStart(2, "0");
+      const eStr = `${em}:${es}`.padStart(5, " ");
+      return `(${eStr}/${th}:${tm}:${ts})`;
+    }
+
+    function formatStartDateKif(ts) {
+      const d = new Date(ts || Date.now());
+      const y = d.getFullYear();
+      const mo = String(d.getMonth() + 1).padStart(2, "0");
+      const da = String(d.getDate()).padStart(2, "0");
+      const hh = String(d.getHours()).padStart(2, "0");
+      const mm = String(d.getMinutes()).padStart(2, "0");
+      const ss = String(d.getSeconds()).padStart(2, "0");
+      return `${y}/${mo}/${da} ${hh}:${mm}:${ss}`;
+    }
+
+    function buildKifString() {
+      const lines = [
+        `開始日時：${formatStartDateKif(gameState.startTime)}`,
+        "手合割：平手",
+        `先手：${(document.getElementById("inputSenteName")?.value || "").trim() || "先手"}`,
+        `後手：${(document.getElementById("inputGoteName")?.value || "").trim() || "後手"}`,
+        "手数----指手---------消費時間--"
+      ];
+      for (const item of gameState.kifu) {
+        const numStr = String(item.num).padStart(4, " ");
+        const cleanMove = item.jp.replace(/^[▲△]/, "");
+        const movePad = cleanMove.padEnd(11, " ").slice(0, 11);
+        const timeStr = formatKifTime(item.elapsedSec, item.totalSec);
+        lines.push(`${numStr} ${movePad} ${timeStr}`);
+      }
+      if (gameState.endResult) {
+        const er = gameState.endResult;
+        const numStr = String(er.num).padStart(4, " ");
+        const reasonPad = er.reason.padEnd(11, " ").slice(0, 11);
+        const timeStr = formatKifTime(er.elapsedSec, er.totalSec);
+        lines.push(`${numStr} ${reasonPad} ${timeStr}`);
+        if (er.summaryLine) lines.push(er.summaryLine);
+      }
+      return lines.join("\n");
+    }
+
+    document.getElementById("btnEndGame").addEventListener("click", () => {
+      const reason = document.getElementById("endReasonSelect").value || "投了";
+      const turn = gameState.turn;
+      const nowMs = Date.now();
+      if (!gameState.startTime) gameState.startTime = nowMs;
+      if (!gameState.lastMoveTime) gameState.lastMoveTime = gameState.startTime;
+      if (!gameState.totalElapsed) gameState.totalElapsed = { sente: 0, gote: 0 };
+
+      const elapsedSec = Math.max(0, Math.round((nowMs - gameState.lastMoveTime) / 1000));
+      gameState.totalElapsed[turn] = (gameState.totalElapsed[turn] || 0) + elapsedSec;
+      gameState.lastMoveTime = nowMs;
+
+      const winner = turn === "sente" ? "後手" : "先手";
+      const summaryLine = reason === "投了"
+        ? `まで${gameState.moveCount}手で${winner}の勝ち`
+        : `まで${gameState.moveCount}手で${reason}`;
+
+      gameState.endResult = {
+        num: gameState.moveCount + 1,
+        reason,
+        elapsedSec,
+        totalSec: gameState.totalElapsed[turn],
+        summaryLine
+      };
+
+      if (isAutoRecording) {
+        isAutoRecording = false;
+        if (autoTimer) { clearInterval(autoTimer); autoTimer = null; }
+        btnStartAuto.style.display = "inline-flex";
+        btnStartAuto.disabled = false;
+        btnStopAuto.style.display = "none";
+        btnRebase.style.display = "none";
+        phaseBadge.textContent = "🏁 終局済み";
+        phaseBadge.className = "phase-badge idle";
+      }
+      stopVideoRecording();
+      statusBar.textContent = `🏁 終局を記録しました：${summaryLine}（「📋 KIFコピー」で検討アプリへ送れます）`;
+    });
+
+    document.getElementById("btnCopyKif").addEventListener("click", async () => {
+      const kifText = buildKifString();
+      try {
+        await navigator.clipboard.writeText(kifText);
+        statusBar.textContent = `📋 KIF棋譜（${gameState.moveCount}手）をクリップボードにコピーしました！`;
+      } catch (e) {
+        const ta = document.createElement("textarea");
+        ta.value = kifText;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+        statusBar.textContent = `📋 KIF棋譜（${gameState.moveCount}手）をコピーしました！`;
+      }
+    });
+
+    document.getElementById("btnDownloadKif").addEventListener("click", () => {
+      const kifText = buildKifString();
+      const d = new Date();
+      const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}_${String(d.getHours()).padStart(2, "0")}${String(d.getMinutes()).padStart(2, "0")}`;
+      const blob = new Blob([kifText], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `shogi_${stamp}.kif`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      statusBar.textContent = `💾 shogi_${stamp}.kif を保存しました！`;
+    });
+
+    async function processMoveQueue() {
+      if (isProcessingQueue) return;
+      isProcessingQueue = true;
+      try {
+        while (moveQueue.length > 0 && isAutoRecording) {
+          const item = moveQueue.length > 1 ? moveQueue.splice(0, moveQueue.length).pop() : moveQueue.shift();
+          phaseBadge.textContent = "🧠 81マス照合中...";
+          phaseBadge.className = "phase-badge analyzing";
+          const ok = await recordMoveFromWarped(item.warpedRgba, true, false);
+          if (!ok) {
+            if (moveQueue.length === 0 && prevWarpedRgba) {
+              settledGray = extractNormalizedGray180(prevWarpedRgba);
+              prevGray = new Float32Array(settledGray);
+            }
+            statusBar.textContent = "ℹ️ 変化量が小さくスキップしました（0.5秒静止後に自動再照合します）。";
+          }
+        }
+      } finally {
+        isProcessingQueue = false;
+        if (isAutoRecording && motionState === "IDLE") {
+          phaseBadge.textContent = "👁 監視中（1手指してください）";
+          phaseBadge.className = "phase-badge idle";
+        }
+      }
+    }
+
+    async function initializeSessionBoard() {
+      const warpedRgba = warpPerspectiveTo900();
+      resetTensorCache();
+      gameState = createInitialGameState();
+      gameState.startTime = Date.now();
+      gameState.lastMoveTime = gameState.startTime;
+      gameState.totalElapsed = { sente: 0, gote: 0 };
+      gameState.endResult = null;
+      historyStack = [];
+      moveQueue = [];
+      lastVerifiedMoveCount = -1;
+      prevWarpedRgba = warpedRgba;
+      prevProbs = await predictBoardProbs(warpedRgba);
+      settledGray = extractNormalizedGray180(warpedRgba);
+      prevGray = new Float32Array(settledGray);
+      renderGameUI();
+    }
+
+    btnInitManual.addEventListener("click", async () => {
+      if (!session || (!isCameraRunning && !staticImage)) return;
+      btnInitManual.disabled = true;
+      await initializeSessionBoard();
+      startVideoRecording();
+      btnInitManual.disabled = false;
+      btnStepManual.disabled = false;
+      statusBar.textContent = "🏁 開始局面をセットしました！";
+    });
+
+    btnStepManual.addEventListener("click", async () => {
+      if (!session || !prevWarpedRgba) return;
+      btnStepManual.disabled = true;
+      const warpedRgba = warpPerspectiveTo900();
+      await recordMoveFromWarped(warpedRgba, false, true);
+      btnStepManual.disabled = false;
+    });
+
+    btnRebase.addEventListener("click", async () => {
+      if (!session || !isCameraRunning) return;
+      moveQueue = [];
+      const warpedRgba = warpPerspectiveTo900();
+      settledGray = extractNormalizedGray180(warpedRgba);
+      prevGray = new Float32Array(settledGray);
+      prevWarpedRgba = warpedRgba;
+      prevProbs = await predictBoardProbs(warpedRgba);
+      motionState = "IDLE"; stableCount = 0; occlusionHoldCount = 0;
+      phaseBadge.textContent = "👁 監視中（1手指してください）";
+      phaseBadge.className = "phase-badge idle";
+      statusBar.textContent = "🔄 現在の映像を新しい基準として更新しました。";
+    });
+
+    function getAdjustedThresholds() {
+      const mult = parseFloat(sensitivitySelect.value) || 1.0;
+      return { motionThresh: baseMotionThresh * mult, cellTrigger: baseCellTrigger * mult };
+    }
+
+    btnStartAuto.addEventListener("click", async () => {
+      if (!session || !isCameraRunning) {
+        statusBar.textContent = "先に「📷 カメラ起動」を押してください。";
+        return;
+      }
+      btnStartAuto.disabled = true;
+      statusBar.textContent = "開始局面とカメラの揺れ幅・肌色基準を測定中（約0.4秒間、盤に触れないでください）...";
+      await initializeSessionBoard();
+
+      isAutoRecording = true; motionState = "CALIBRATING";
+      calibStepCount = 0; maxCalibMotion = 0; maxCalibTop1Excess = 0;
+      let maxCalibTop8Excess = 0;
+      let baseSkinCount = 0;
+      let baseSleeveThresh = 12.0;
+      let idleStillCount = 0;
+      let lastVerifiedSnapshot = -999;
+      stableCount = 0; occlusionHoldCount = 0;
+
+      btnStartAuto.style.display = "none";
+      btnStopAuto.style.display = "inline-flex";
+      btnRebase.style.display = "inline-flex";
+      btnStepManual.disabled = false;
+      phaseBadge.textContent = "⚙️ 測定中（触らないで）";
+      phaseBadge.className = "phase-badge calib";
+
+      autoTimer = setInterval(() => {
+        if (!isAutoRecording) return;
+        const { feat: curGray, skinCount } = sampleShadowFreeFrame180();
+        const frameMotion = meanAbsDiff(curGray, prevGray);
+        const { top1Excess, top2Excess, top3Excess, top8Excess } = analyzeCellExcess(curGray, settledGray);
+
+        if (motionState === "CALIBRATING") {
+          if (frameMotion > maxCalibMotion) maxCalibMotion = frameMotion;
+          if (top1Excess > maxCalibTop1Excess) maxCalibTop1Excess = top1Excess;
+          if (top8Excess > maxCalibTop8Excess) maxCalibTop8Excess = top8Excess;
+          if (skinCount > baseSkinCount) baseSkinCount = skinCount;
+          calibStepCount++;
+          motionInfo.textContent = `環境測定中 (${calibStepCount}/${CALIB_STEPS}) ノイズ:${top1Excess.toFixed(1)}`;
+          if (calibStepCount >= CALIB_STEPS) {
+            baseMotionThresh = Math.min(8.5, Math.max(3.5, maxCalibMotion * 2.0 + 1.8));
+            baseCellTrigger = Math.min(12.0, Math.max(4.5, maxCalibTop1Excess * 2.0 + 2.2));
+            baseSleeveThresh = Math.min(26.0, Math.max(12.0, maxCalibTop8Excess * 2.6 + 6.0));
+            settledGray = new Float32Array(curGray);
+            prevWarpedRgba = warpPerspectiveTo900();
+            motionState = "IDLE";
+            phaseBadge.textContent = "👁 監視中（1手指してください）";
+            phaseBadge.className = "phase-badge idle";
+            statusBar.textContent = "✅ 準備完了！1手指して手を引くと即記録されます。";
+          }
+          prevGray = curGray;
+          return;
+        }
+
+        const { motionThresh, cellTrigger } = getAdjustedThresholds();
+        const sleeveThresh = Math.max(baseSleeveThresh, cellTrigger * 1.8);
+        const skinExcess = Math.max(0, skinCount - baseSkinCount);
+
+        // 肌色(腕・手)が見えている間は無制限に待機。肌色が0で8マス以上変化(長袖等)の場合は最大0.5秒で自動解除
+        const hasSkin = skinExcess > 35;
+        const hasWideCover = (top8Excess > sleeveThresh) && (occlusionHoldCount < 10);
+        const isArmOrHandPresent = hasSkin || hasWideCover;
+
+        const spike1 = Math.max(0, top1Excess - top3Excess);
+        const spike2 = Math.max(0, top2Excess - top3Excess);
+        const hasHandPieces = gameState.hands[gameState.turn].length > 0;
+        const isMoveLike = (spike1 >= cellTrigger * 0.65 && spike2 >= cellTrigger * 0.30) || (hasHandPieces && spike1 >= cellTrigger * 0.85);
+
+        motionInfo.textContent = `1位:${top1Excess.toFixed(1)} / 2位:${top2Excess.toFixed(1)} / 8位(袖):${top8Excess.toFixed(1)} / 肌色(腕):${skinExcess}`;
+        threshInfo.textContent = `突出1位:${spike1.toFixed(1)} / 2位:${spike2.toFixed(1)} [必要:${(cellTrigger * 0.65).toFixed(1)} / 袖待機:8位>${sleeveThresh.toFixed(0)}]`;
+
+        if (motionState === "IDLE") {
+          if (isArmOrHandPresent || spike1 > cellTrigger * 0.70) {
+            motionState = "MOVING"; stableCount = 0; occlusionHoldCount = 0; idleStillCount = 0;
+            phaseBadge.textContent = isArmOrHandPresent ? "✋ 腕・手を検知中（抜けるまで待機）" : "✋ 着手検知中...";
+            phaseBadge.className = "phase-badge moving";
+          } else if (!isProcessingQueue && !isReconciling && frameMotion <= motionThresh * 0.75) {
+            if (top1Excess < 2.2) {
+              for (let i = 0; i < settledGray.length; i++) {
+                settledGray[i] = settledGray[i] * 0.94 + curGray[i] * 0.06;
+              }
+            }
+            idleStillCount++;
+            if (idleStillCount >= 10 && lastVerifiedSnapshot !== gameState.moveCount) {
+              lastVerifiedSnapshot = gameState.moveCount;
+              reconcileBoardWithCamera(false);
+            }
+          }
+        } else if (motionState === "MOVING") {
+          if (isArmOrHandPresent) {
+            occlusionHoldCount = hasSkin ? 0 : (occlusionHoldCount + 1);
+            stableCount = 0;
+            phaseBadge.textContent = hasSkin
+              ? `✋ 腕・手が抜けるのを待機中 (肌:${skinExcess})`
+              : `✋ 袖の通過を待機中 (${occlusionHoldCount}/10)`;
+          } else if (frameMotion <= motionThresh * 1.25) {
+            stableCount += 1;
+            phaseBadge.textContent = `⏳ 確定まで (${stableCount}/${REQUIRED_STABLE_STEPS})`;
+            if (stableCount >= REQUIRED_STABLE_STEPS) {
+              if (isMoveLike) {
+                const snapWarped = warpPerspectiveTo900();
+                settledGray = new Float32Array(curGray);
+                moveQueue.push({ warpedRgba: snapWarped });
+                processMoveQueue();
+              }
+              motionState = "IDLE";
+              stableCount = 0;
+              occlusionHoldCount = 0;
+              idleStillCount = 0;
+              if (!isProcessingQueue) {
+                phaseBadge.textContent = "👁 監視中（1手指してください）";
+                phaseBadge.className = "phase-badge idle";
+              }
+            }
+          } else {
+            stableCount = 0;
+          }
+        }
+        prevGray = curGray;
+      }, SAMPLE_INTERVAL_MS);
+    });
+
+    btnStopAuto.addEventListener("click", () => {
+      isAutoRecording = false; moveQueue = [];
+      if (autoTimer) { clearInterval(autoTimer); autoTimer = null; }
+      btnStartAuto.style.display = "inline-flex"; btnStartAuto.disabled = false;
+      btnStopAuto.style.display = "none"; btnRebase.style.display = "none";
+      phaseBadge.textContent = "停止中"; phaseBadge.className = "phase-badge";
+      statusBar.textContent = "⏹ 自動対局記録を停止しました。";
+    });
+
+    localStorage.removeItem("shogi_player_names_v1");
+
+    btnUndo.addEventListener("click", () => {
+      if (historyStack.length === 0) return;
+      moveQueue = [];
+      const snap = historyStack.pop();
+      gameState = snap.gameState; prevWarpedRgba = snap.prevWarpedRgba; prevProbs = snap.prevProbs;
+      if (snap.settledGray) { settledGray = snap.settledGray; prevGray = new Float32Array(snap.settledGray); }
+      renderGameUI();
+      statusBar.textContent = `↩ 1手戻しました（現在 ${gameState.moveCount}手目）`;
+    });
+
+    drawFrameAndOverlay();
+
+    // === 対局動画録画 ＆ 感想戦・棋譜修正エンジン ===
+    let mediaRecorder = null;
+    let recordedChunks = [];
+    let recordedVideoUrl = null;
+    let recordedMimeType = "video/mp4";
+    let recStartTimeMs = 0;
+
+    const recStatusBadge = document.getElementById("recStatusBadge");
+    const btnDownloadVideo = document.getElementById("btnDownloadVideo");
+    const reviewVideo = document.getElementById("reviewVideo");
+    const reviewVideoNote = document.getElementById("reviewVideoNote");
+
+    function updateRecordedVideoBlob() {
+      if (recordedChunks.length === 0) return;
+      if (recordedVideoUrl) URL.revokeObjectURL(recordedVideoUrl);
+      const blob = new Blob(recordedChunks, { type: recordedMimeType });
+      recordedVideoUrl = URL.createObjectURL(blob);
+      reviewVideo.src = recordedVideoUrl;
+      btnDownloadVideo.disabled = false;
+      const mb = (blob.size / (1024 * 1024)).toFixed(1);
+      reviewVideoNote.textContent = `録画データ準備完了（約 ${mb} MB）。棋譜をタップすると該当場面へジャンプします。`;
+    }
+
+    function startVideoRecording() {
+      const camVid = document.querySelector("video:not(#reviewVideo)");
+      const stream = camVid && camVid.srcObject;
+      if (!stream || typeof MediaRecorder === "undefined") {
+        recStatusBadge.textContent = "録画非対応ブラウザ";
+        return;
+      }
+      try {
+        if (mediaRecorder && mediaRecorder.state !== "inactive") {
+          mediaRecorder.stop();
+        }
+      } catch (e) {}
+
+      recordedChunks = [];
+      if (recordedVideoUrl) { URL.revokeObjectURL(recordedVideoUrl); recordedVideoUrl = null; }
+      btnDownloadVideo.disabled = true;
+
+      const candidates = ["video/mp4;codecs=avc1", "video/mp4", "video/webm;codecs=vp9", "video/webm"];
+      const chosen = candidates.find(t => MediaRecorder.isTypeSupported(t)) || "";
+      try {
+        mediaRecorder = new MediaRecorder(stream, {
+          ...(chosen ? { mimeType: chosen } : {}),
+          videoBitsPerSecond: 550000
+        });
+        recordedMimeType = mediaRecorder.mimeType || chosen || "video/mp4";
+        mediaRecorder.ondataavailable = (ev) => {
+          if (ev.data && ev.data.size > 0) recordedChunks.push(ev.data);
+        };
+        mediaRecorder.onstop = () => {
+          recStatusBadge.textContent = "録画完了";
+          recStatusBadge.style.background = "#2f855a";
+          updateRecordedVideoBlob();
+        };
+        recStartTimeMs = Date.now();
+        mediaRecorder.start(2000);
+        recStatusBadge.textContent = "● 録画中";
+        recStatusBadge.style.background = "#c53030";
+      } catch (err) {
+        recStatusBadge.textContent = "録画開始エラー";
+      }
+    }
+
+    function stopVideoRecording() {
+      if (mediaRecorder && mediaRecorder.state !== "inactive") {
+        try { mediaRecorder.stop(); } catch (e) {}
+      }
+    }
+
+    btnStopAuto.addEventListener("click", () => {
+      stopVideoRecording();
+    });
+
+    btnDownloadVideo.addEventListener("click", () => {
+      if (!recordedVideoUrl) return;
+      const d = new Date();
+      const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}_${String(d.getHours()).padStart(2, "0")}${String(d.getMinutes()).padStart(2, "0")}`;
+      const ext = recordedMimeType.includes("webm") ? "webm" : "mp4";
+      const a = document.createElement("a");
+      a.href = recordedVideoUrl;
+      a.download = `shogi_video_${stamp}.${ext}`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    });
+
+    // --- 感想戦＆棋譜修正UI ---
+    const reviewModal = document.getElementById("reviewModal");
+    const editBoardGrid = document.getElementById("editBoardGrid");
+    const editGoteHandBar = document.getElementById("editGoteHandBar");
+    const editSenteHandBar = document.getElementById("editSenteHandBar");
+    const editKifuList = document.getElementById("editKifuList");
+    const editStepTitle = document.getElementById("editStepTitle");
+    const editGuideBar = document.getElementById("editGuideBar");
+    const btnFixSelectedMove = document.getElementById("btnFixSelectedMove");
+    const btnAppendMove = document.getElementById("btnAppendMove");
+    const btnTruncateAfter = document.getElementById("btnTruncateAfter");
+    const btnCancelEdit = document.getElementById("btnCancelEdit");
+
+    let reviewViewIdx = 0; // 0 = 初期局面, 1..kifu.length = その手終了後
+    let editMode = null;   // null | "replace" | "append"
+    let editTargetIdx = -1; // 差し替え対象の0始まりインデックス
+    let editSelFrom = null; // { type:"board", fc, fr } | { type:"hand", piece }
+
+    function parseMoveFromItem(item, turn) {
+      if (item.moveObj) return { ...item.moveObj };
+      const sfen = item.sfen || "";
+      if (sfen.includes("*")) {
+        const pCh = sfen[0].toLowerCase();
+        const piece = Object.keys(SFEN_MAP).find(k => SFEN_MAP[k].toLowerCase() === pCh) || "pawn";
+        return { type: "drop", from: null, to: [parseInt(sfen[2], 10), parseInt(sfen[3], 10)], piece, wasPromoted: false, promote: false };
+      }
+      const fc = parseInt(sfen[0], 10), fr = parseInt(sfen[1], 10);
+      const tc = parseInt(sfen[2], 10), tr = parseInt(sfen[3], 10);
+      const promote = sfen.endsWith("+");
+      return { type: "move", from: [fc, fr], to: [tc, tr], promote };
+    }
+
+    function applyMoveClean(st, rawMove) {
+      const turn = st.turn;
+      const isSente = turn === "sente";
+      const mark = isSente ? "▲" : "△";
+      const [tc, tr] = rawMove.to;
+      const isSameSq = st.lastTo && st.lastTo[0] === tc && st.lastTo[1] === tr;
+      const posStr = isSameSq ? "同 " : `${ZENKAKU_NUMS[tc]}${KANJI_NUMS[tr]}`;
+
+      if (rawMove.type === "drop") {
+        const piece = rawMove.piece;
+        if (st.board[tr - 1][9 - tc] !== null) return null;
+        const hIdx = st.hands[turn].indexOf(piece);
+        if (hIdx === -1) return null;
+        if (piece === "pawn") {
+          for (let r = 0; r < 9; r++) {
+            const cObj = st.board[r][9 - tc];
+            if (cObj && cObj.owner === turn && cObj.piece === "pawn" && !cObj.promoted) return null;
+          }
+        }
+        st.hands[turn].splice(hIdx, 1);
+        st.board[tr - 1][9 - tc] = { owner: turn, piece, promoted: false };
+        const jp = `${mark}${posStr}${PIECE_NAMES[piece]}打`;
+        const sfen = `${SFEN_MAP[piece].toUpperCase()}*${tc}${tr}`;
+        st.moveCount += 1;
+        st.turn = isSente ? "gote" : "sente";
+        st.lastTo = [tc, tr];
+        return { jp, sfen, moveObj: { type: "drop", from: null, to: [tc, tr], piece, wasPromoted: false, promote: false } };
+      } else {
+        const [fc, fr] = rawMove.from;
+        const srcCell = st.board[fr - 1][9 - fc];
+        if (!srcCell || srcCell.owner !== turn) return null;
+        if (!isLegalMove(st.board, srcCell.piece, srcCell.promoted, fc, fr, tc, tr, isSente)) return null;
+        const { can, must } = canPromote(srcCell.piece, srcCell.promoted, fr, tr, isSente);
+        const doProm = must ? true : (can ? !!rawMove.promote : false);
+        const pKanji = srcCell.promoted ? PROMOTED_NAMES[srcCell.piece] : PIECE_NAMES[srcCell.piece];
+        const captured = st.board[tr - 1][9 - tc];
+        if (captured) st.hands[turn].push(captured.piece);
+        st.board[fr - 1][9 - fc] = null;
+        st.board[tr - 1][9 - tc] = { owner: turn, piece: srcCell.piece, promoted: srcCell.promoted || doProm };
+        const jp = `${mark}${posStr}${pKanji}${doProm ? "成" : ""}(${fc}${fr})`;
+        const sfen = `${fc}${fr}${tc}${tr}${doProm ? "+" : ""}`;
+        st.moveCount += 1;
+        st.turn = isSente ? "gote" : "sente";
+        st.lastTo = [tc, tr];
+        return { jp, sfen, moveObj: { type: "move", from: [fc, fr], to: [tc, tr], piece: srcCell.piece, wasPromoted: srcCell.promoted, promote: doProm } };
+      }
+    }
+
+    function buildStateUpTo(stepCount) {
+      const st = createInitialGameState();
+      const limit = Math.min(stepCount, gameState.kifu.length);
+      for (let i = 0; i < limit; i++) {
+        const item = gameState.kifu[i];
+        const mv = parseMoveFromItem(item, st.turn);
+        applyMoveClean(st, mv);
+      }
+      return st;
+    }
+
+    function commitEditedMove(newMoveObj) {
+      const oldKifu = [...gameState.kifu];
+      const baseCount = editMode === "replace" ? editTargetIdx : reviewViewIdx;
+      const tailMoves = editMode === "replace" ? oldKifu.slice(editTargetIdx + 1) : oldKifu.slice(reviewViewIdx);
+
+      const st = buildStateUpTo(baseCount);
+      const applied = applyMoveClean(st, newMoveObj);
+      if (!applied) {
+        editGuideBar.textContent = "⚠️ その場所には動かせません（二歩・行き所のない駒・反則手です）。";
+        return;
+      }
+
+      const refItem = oldKifu[baseCount] || oldKifu[oldKifu.length - 1] || {};
+      const rebuiltKifu = oldKifu.slice(0, baseCount);
+      rebuiltKifu.push({
+        num: st.moveCount,
+        jp: applied.jp,
+        sfen: applied.sfen,
+        boardSfen: generateSfen(st.board, st.hands, st.turn === "sente", st.moveCount),
+        elapsedSec: refItem.elapsedSec || 0,
+        totalSec: refItem.totalSec || 0,
+        videoSec: refItem.videoSec ?? null,
+        moveObj: applied.moveObj
+      });
+
+      // 後続の手で合法なものは自動でつなぎ直す
+      let skippedCount = 0;
+      for (const oldItem of tailMoves) {
+        const mv = parseMoveFromItem(oldItem, st.turn);
+        const ok = applyMoveClean(st, mv);
+        if (!ok) { skippedCount++; break; }
+        rebuiltKifu.push({
+          num: st.moveCount,
+          jp: ok.jp,
+          sfen: ok.sfen,
+          boardSfen: generateSfen(st.board, st.hands, st.turn === "sente", st.moveCount),
+          elapsedSec: oldItem.elapsedSec || 0,
+          totalSec: oldItem.totalSec || 0,
+          videoSec: oldItem.videoSec ?? null,
+          moveObj: ok.moveObj
+        });
+      }
+
+      gameState.board = st.board;
+      gameState.hands = st.hands;
+      gameState.turn = st.turn;
+      gameState.moveCount = st.moveCount;
+      gameState.lastTo = st.lastTo;
+      gameState.kifu = rebuiltKifu;
+      historyStack = [];
+      moveQueue = [];
+      if (isCameraRunning && session) {
+        const w = warpPerspectiveTo900();
+        prevWarpedRgba = w;
+        settledGray = extractNormalizedGray180(w);
+        prevGray = new Float32Array(settledGray);
+      }
+
+      editMode = null;
+      editSelFrom = null;
+      reviewViewIdx = Math.min(baseCount + 1, gameState.kifu.length);
+      renderGameUI();
+      renderReviewModal();
+      statusBar.textContent = skippedCount > 0
+        ? `✏️ ${baseCount + 1}手目を修正しました（矛盾する後続手は停止しました）。`
+        : `✏️ ${baseCount + 1}手目を修正し、後続の棋譜も自動更新しました！`;
+    }
+
+    function renderReviewModal() {
+      const st = buildStateUpTo(reviewViewIdx);
+      const isEditing = editMode !== null;
+      btnCancelEdit.style.display = isEditing ? "inline-flex" : "none";
+      btnFixSelectedMove.disabled = isEditing || reviewViewIdx === 0;
+      btnTruncateAfter.disabled = isEditing || reviewViewIdx >= gameState.kifu.length;
+      btnAppendMove.disabled = isEditing;
+
+      if (reviewViewIdx === 0) {
+        editStepTitle.textContent = "開始局面 (0手目)";
+      } else {
+        const curItem = gameState.kifu[reviewViewIdx - 1];
+        editStepTitle.textContent = `${reviewViewIdx}手目：${curItem ? curItem.jp : ""}`;
+      }
+
+      if (!isEditing) {
+        editGuideBar.textContent = reviewViewIdx > 0
+          ? `現在 ${reviewViewIdx}手目を表示中。「✏️ この手を盤面タップで修正」で直せます。`
+          : "開始局面です。下の棋譜リストから手を選ぶと動画と盤面が連動します。";
+      }
+
+      // 持ち駒バー描画
+      const renderHandBar = (el, owner, label) => {
+        el.innerHTML = `<span style="color:#a0aec0; font-weight:bold; margin-right:4px;">${label}:</span>`;
+        const unique = [...new Set(st.hands[owner])];
+        if (unique.length === 0) {
+          el.innerHTML += `<span style="color:#718096;">なし</span>`;
+          return;
+        }
+        for (const p of HAND_ORDER) {
+          const cnt = st.hands[owner].filter(x => x === p).length;
+          if (cnt === 0) continue;
+          const btn = document.createElement("button");
+          const isSel = isEditing && st.turn === owner && editSelFrom && editSelFrom.type === "hand" && editSelFrom.piece === p;
+          btn.textContent = `${PIECE_NAMES[p]}${cnt > 1 ? cnt : ""}`;
+          btn.style.cssText = `padding:2px 7px; border-radius:4px; border:1px solid ${isSel ? "#f6ad55" : "#4a5568"}; background:${isSel ? "#744210" : "#2d3748"}; color:#fff; font-size:12px; cursor:pointer;`;
+          btn.onclick = () => {
+            if (!isEditing || st.turn !== owner) return;
+            editSelFrom = { type: "hand", piece: p };
+            editGuideBar.textContent = `持ち駒「${PIECE_NAMES[p]}」を選択中 → 打ちたい空きマスをタップしてください。`;
+            renderReviewModal();
+          };
+          el.appendChild(btn);
+        }
+      };
+      renderHandBar(editGoteHandBar, "gote", "△後手 持駒");
+      renderHandBar(editSenteHandBar, "sente", "▲先手 持駒");
+
+      // 9x9盤面描画
+      editBoardGrid.innerHTML = "";
+      for (let rIdx = 0; rIdx < 9; rIdx++) {
+        for (let cIdx = 0; cIdx < 9; cIdx++) {
+          const fc = 9 - cIdx, fr = rIdx + 1;
+          const cell = st.board[rIdx][cIdx];
+          const sq = document.createElement("div");
+          const isSel = isEditing && editSelFrom && editSelFrom.type === "board" && editSelFrom.fc === fc && editSelFrom.fr === fr;
+          const isLast = st.lastTo && st.lastTo[0] === fc && st.lastTo[1] === fr;
+          sq.style.cssText = `border:0.5px solid rgba(92,58,20,0.55); display:flex; align-items:center; justify-content:center; font-weight:bold; font-size:15px; cursor:${isEditing ? "pointer" : "default"}; background:${isSel ? "rgba(237,137,54,0.65)" : (isLast ? "rgba(255,255,255,0.28)" : "transparent")}; color:#1a202c;`;
+          if (cell) {
+            const label = cell.promoted ? PROMOTED_NAMES[cell.piece] : PIECE_NAMES[cell.piece];
+            const span = document.createElement("span");
+            span.textContent = label;
+            if (cell.owner === "gote") span.style.transform = "rotate(180deg)";
+            if (cell.promoted) span.style.color = "#9b2c2c";
+            sq.appendChild(span);
+          }
+          sq.onclick = () => {
+            if (!isEditing) return;
+            // 1. まだ移動元を選んでいない場合：手番側の駒を選択
+            if (!editSelFrom) {
+              if (cell && cell.owner === st.turn) {
+                editSelFrom = { type: "board", fc, fr };
+                editGuideBar.textContent = `${fc}${fr}の「${PIECE_NAMES[cell.piece]}」を選択中 → 移動先のマスをタップしてください。`;
+                renderReviewModal();
+              }
+              return;
+            }
+            // 2. すでに自分の駒を選択中に別の自分の駒をタップしたら選択切り替え
+            if (cell && cell.owner === st.turn) {
+              editSelFrom = { type: "board", fc, fr };
+              editGuideBar.textContent = `${fc}${fr}の「${PIECE_NAMES[cell.piece]}」に切り替えました → 移動先をタップしてください。`;
+              renderReviewModal();
+              return;
+            }
+            // 3. 移動先マスがタップされた場合
+            if (editSelFrom.type === "hand") {
+              commitEditedMove({ type: "drop", from: null, to: [fc, fr], piece: editSelFrom.piece, wasPromoted: false, promote: false });
+            } else {
+              const srcCell = st.board[editSelFrom.fr - 1][9 - editSelFrom.fc];
+              if (!srcCell) return;
+              const isSente = st.turn === "sente";
+              const { can, must } = canPromote(srcCell.piece, srcCell.promoted, editSelFrom.fr, fr, isSente);
+              let promote = must;
+              if (can && !must) {
+                promote = window.confirm(`${PIECE_NAMES[srcCell.piece]}を「成」にしますか？（OK＝成る / キャンセル＝成らない）`);
+              }
+              commitEditedMove({ type: "move", from: [editSelFrom.fc, editSelFrom.fr], to: [fc, fr], piece: srcCell.piece, wasPromoted: srcCell.promoted, promote });
+            }
+          };
+          editBoardGrid.appendChild(sq);
+        }
+      }
+
+      // 棋譜リスト描画
+      editKifuList.innerHTML = "";
+      const startRow = document.createElement("div");
+      startRow.textContent = "0. 開始局面";
+      startRow.style.cssText = `padding:5px 8px; border-radius:4px; cursor:pointer; background:${reviewViewIdx === 0 ? "#2b6cb0" : "transparent"};`;
+      startRow.onclick = () => {
+        editMode = null; editSelFrom = null; reviewViewIdx = 0;
+        if (reviewVideo && reviewVideo.src) reviewVideo.currentTime = 0;
+        renderReviewModal();
+      };
+      editKifuList.appendChild(startRow);
+
+      gameState.kifu.forEach((item, idx) => {
+        const row = document.createElement("div");
+        const stepNum = idx + 1;
+        const secTag = typeof item.videoSec === "number" ? ` [📹 ${Math.floor(item.videoSec / 60)}:${String(Math.floor(item.videoSec % 60)).padStart(2, "0")}]` : "";
+        row.textContent = `${stepNum}. ${item.jp}${secTag}`;
+        row.style.cssText = `padding:5px 8px; border-radius:4px; cursor:pointer; background:${reviewViewIdx === stepNum ? "#2b6cb0" : "transparent"};`;
+        row.onclick = () => {
+          editMode = null; editSelFrom = null; reviewViewIdx = stepNum;
+          if (reviewVideo && reviewVideo.src && typeof item.videoSec === "number") {
+            reviewVideo.currentTime = Math.max(0, item.videoSec - 1.5);
+          }
+          renderReviewModal();
+        };
+        editKifuList.appendChild(row);
+      });
+    }
+
+    document.getElementById("btnOpenReview").addEventListener("click", () => {
+      if (recordedChunks.length > 0 && !recordedVideoUrl) {
+        updateRecordedVideoBlob();
+      }
+      editMode = null;
+      editSelFrom = null;
+      reviewViewIdx = gameState.kifu.length;
+      reviewModal.style.display = "block";
+      renderReviewModal();
+    });
+
+    document.getElementById("btnCloseReview").addEventListener("click", () => {
+      if (reviewVideo) reviewVideo.pause();
+      reviewModal.style.display = "none";
+    });
+
+    document.getElementById("btnRevFirst").addEventListener("click", () => {
+      editMode = null; editSelFrom = null; reviewViewIdx = 0; renderReviewModal();
+    });
+    document.getElementById("btnRevPrev").addEventListener("click", () => {
+      if (reviewViewIdx > 0) { editMode = null; editSelFrom = null; reviewViewIdx--; renderReviewModal(); }
+    });
+    document.getElementById("btnRevNext").addEventListener("click", () => {
+      if (reviewViewIdx < gameState.kifu.length) { editMode = null; editSelFrom = null; reviewViewIdx++; renderReviewModal(); }
+    });
+    document.getElementById("btnRevLast").addEventListener("click", () => {
+      editMode = null; editSelFrom = null; reviewViewIdx = gameState.kifu.length; renderReviewModal();
+    });
+
+    btnFixSelectedMove.addEventListener("click", () => {
+      if (reviewViewIdx === 0) return;
+      editTargetIdx = reviewViewIdx - 1;
+      reviewViewIdx = editTargetIdx; // 修正する直前の局面を表示
+      editMode = "replace";
+      editSelFrom = null;
+      renderReviewModal();
+      editGuideBar.textContent = `✏️ ${editTargetIdx + 1}手目を修正中：動かしたい自分の駒（または持ち駒）をタップしてください。`;
+    });
+
+    btnAppendMove.addEventListener("click", () => {
+      editMode = "append";
+      editSelFrom = null;
+      renderReviewModal();
+      editGuideBar.textContent = `➕ ${reviewViewIdx + 1}手目を追加中：動かしたい自分の駒（または持ち駒）をタップしてください。`;
+    });
+
+    btnTruncateAfter.addEventListener("click", () => {
+      if (reviewViewIdx >= gameState.kifu.length) return;
+      const st = buildStateUpTo(reviewViewIdx);
+      gameState.board = st.board;
+      gameState.hands = st.hands;
+      gameState.turn = st.turn;
+      gameState.moveCount = st.moveCount;
+      gameState.lastTo = st.lastTo;
+      gameState.kifu = gameState.kifu.slice(0, reviewViewIdx);
+      historyStack = [];
+      moveQueue = [];
+      renderGameUI();
+      renderReviewModal();
+      statusBar.textContent = `🗑 ${reviewViewIdx}手目以降の棋譜を削除しました。`;
+    });
+
+    btnCancelEdit.addEventListener("click", () => {
+      if (editMode === "replace") reviewViewIdx = Math.min(editTargetIdx + 1, gameState.kifu.length);
+      editMode = null;
+      editSelFrom = null;
+      renderReviewModal();
+    });
+  </script>
+
+  <div id="reviewModal" style="display:none; position:fixed; inset:0; background:rgba(15,17,23,0.96); z-index:9999; padding:12px; box-sizing:border-box; overflow-y:auto; color:#f0f2f5;">
+    <div style="max-width:1100px; margin:0 auto; display:flex; flex-direction:column; gap:10px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #2d3748; padding-bottom:8px;">
+        <div style="font-weight:bold; font-size:16px;">🎬 対局録画 ＆ 感想戦・棋譜修正モード</div>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <span id="recStatusBadge" style="font-size:12px; padding:4px 8px; border-radius:6px; background:#2d3748;">録画待機中</span>
+          <button id="btnDownloadVideo" class="gray" style="padding:6px 10px; font-size:12px;" disabled>💾 動画保存(.mp4)</button>
+          <button id="btnCloseReview" style="background:#e53e3e; color:#fff; border:none; border-radius:6px; padding:6px 12px; font-weight:bold; cursor:pointer;">✕ 閉じる</button>
+        </div>
+      </div>
+
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(310px, 1fr)); gap:12px; align-items:start;">
+        <div style="background:#1a1d26; border:1px solid #2d3748; border-radius:10px; padding:10px;">
+          <div style="font-size:13px; font-weight:bold; margin-bottom:6px; color:#a0aec0;">📹 対局ビデオ（棋譜をタップするとその瞬間に移動）</div>
+          <video id="reviewVideo" controls playsinline style="width:100%; max-height:320px; background:#000; border-radius:8px;"></video>
+          <div id="reviewVideoNote" style="font-size:12px; color:#a0aec0; margin-top:6px;">※「▶ 自動対局スタート」を押すと自動で録画が始まります。</div>
+        </div>
+
+        <div style="background:#1a1d26; border:1px solid #2d3748; border-radius:10px; padding:10px; display:flex; flex-direction:column; gap:8px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+            <span id="editStepTitle" style="font-weight:bold; font-size:14px;">開始局面 (0手目)</span>
+            <div style="display:flex; gap:4px;">
+              <button id="btnRevFirst" class="gray" style="padding:4px 8px;">|◀</button>
+              <button id="btnRevPrev" class="gray" style="padding:4px 10px;">◀ 前</button>
+              <button id="btnRevNext" class="gray" style="padding:4px 10px;">次 ▶</button>
+              <button id="btnRevLast" class="gray" style="padding:4px 8px;">▶|</button>
+            </div>
+          </div>
+
+          <div id="editGoteHandBar" style="display:flex; flex-wrap:wrap; gap:4px; align-items:center; min-height:28px; background:#14171f; padding:4px 8px; border-radius:6px; font-size:12px;"></div>
+          <div id="editBoardGrid" style="display:grid; grid-template-columns:repeat(9, 1fr); width:100%; max-width:340px; aspect-ratio:1/1; margin:0 auto; background:#e2b46b; border:2px solid #5c3a14; user-select:none;"></div>
+          <div id="editSenteHandBar" style="display:flex; flex-wrap:wrap; gap:4px; align-items:center; min-height:28px; background:#14171f; padding:4px 8px; border-radius:6px; font-size:12px;"></div>
+
+          <div id="editGuideBar" style="font-size:12px; padding:6px 8px; border-radius:6px; background:#242936; color:#cbd5e1;">
+            下の棋譜から確認・修正したい手を選んでください。
+          </div>
+
+          <div style="display:flex; flex-wrap:wrap; gap:6px;">
+            <button id="btnFixSelectedMove" style="background:#d97706; color:#fff; border:none; border-radius:6px; padding:6px 10px; font-size:12px; font-weight:bold; cursor:pointer;" disabled>✏️ この手を盤面タップで修正</button>
+            <button id="btnAppendMove" style="background:#2563eb; color:#fff; border:none; border-radius:6px; padding:6px 10px; font-size:12px; font-weight:bold; cursor:pointer;">➕ この局面に1手追加</button>
+            <button id="btnTruncateAfter" class="gray" style="padding:6px 10px; font-size:12px;" disabled>🗑 この手以降を削除</button>
+            <button id="btnCancelEdit" class="gray" style="padding:6px 10px; font-size:12px; display:none;">キャンセル</button>
+          </div>
+
+          <div id="editKifuList" style="max-height:150px; overflow-y:auto; background:#12141b; border:1px solid #2d3748; border-radius:6px; padding:4px; font-size:13px;"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
