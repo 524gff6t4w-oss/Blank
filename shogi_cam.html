@@ -573,7 +573,6 @@
     async function initAI() {
       try {
         if (typeof ort === "undefined") throw new Error("ort.wasm.min.js が読み込めません");
-        if (typeof ort !== "undefined" && ort.env && ort.env.wasm) { ort.env.wasm.wasmPaths = new URL("./ort/", window.location.href).href; }
         ort.env.wasm.numThreads = 1;
         ort.env.wasm.proxy = false;
 
@@ -587,7 +586,7 @@
         if (!modelRes.ok) throw new Error("shogi_model.onnx HTTP " + modelRes.status);
         const modelBuf = await modelRes.arrayBuffer();
 
-        session = await ort.InferenceSession.create(modelBuf, { executionProviders: ["wasm"] });
+        session = await createOrtSessionSafely(modelBuf, { executionProviders: ["wasm"] });
 
         statusBar.textContent = "✅ AIモデル準備完了！カメラ起動後、「角を自動検出」→「自動対局スタート」を押してください。";
         statusBar.style.borderLeftColor = "#4caf50";
@@ -2565,6 +2564,51 @@
       editSelFrom = null;
       renderReviewModal();
     });
+
+    async function createOrtSessionSafely(modelInput, options) {
+      if (typeof ort !== "undefined" && ort.env && ort.env.wasm) {
+        ort.env.wasm.wasmPaths = new URL("./ort/", window.location.href).href;
+        ort.env.wasm.numThreads = 1;
+        ort.env.wasm.proxy = false;
+      }
+      const sb = document.getElementById("statusBar");
+      if (typeof modelInput === "string") {
+        const res = await fetch(modelInput);
+        if (!res.ok) throw new Error(`${modelInput} HTTP ${res.status}`);
+        const total = Number(res.headers.get("content-length") || 0);
+        let bytes;
+        if (res.body && res.body.getReader) {
+          const reader = res.body.getReader();
+          const chunks = [];
+          let received = 0;
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            chunks.push(value);
+            received += value.length;
+            if (sb) {
+              const recMb = (received / (1024 * 1024)).toFixed(1);
+              const totMb = total ? ` / ${(total / (1024 * 1024)).toFixed(1)} MB` : " MB";
+              sb.textContent = `2/2: AIモデルをダウンロード中... (${recMb}${totMb})`;
+            }
+          }
+          bytes = new Uint8Array(received);
+          let offset = 0;
+          for (const c of chunks) {
+            bytes.set(c, offset);
+            offset += c.length;
+          }
+        } else {
+          const buf = await res.arrayBuffer();
+          bytes = new Uint8Array(buf);
+        }
+        if (sb) sb.textContent = "2/2: AIエンジンを初期化中... (約5〜10秒かかります)";
+        await new Promise(r => setTimeout(r, 60));
+        return await ort.InferenceSession.create(bytes, { executionProviders: ["wasm"] });
+      }
+      return await ort.InferenceSession.create(modelInput, { executionProviders: ["wasm"] });
+    }
+
   </script>
 
   <div id="reviewModal" style="display:none; position:fixed; inset:0; background:rgba(15,17,23,0.96); z-index:9999; padding:12px; box-sizing:border-box; overflow-y:auto; color:#f0f2f5;">
