@@ -2668,5 +2668,52 @@
       </div>
     </div>
   </div>
+<!-- DOJO_START -->
+<section id="dojoSection" style="max-width:1280px;margin:16px auto 32px;padding:16px;background:#1e293b;border:1px solid #334155;border-radius:12px;color:#f8fafc;">
+  <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;">
+    <h2 style="margin:0;font-size:1.1rem;color:#fbbf24;">🏯 道場連携（スプレッドシート棋譜共有）</h2>
+    <span id="dojoStatusText" style="font-size:0.85rem;color:#94a3b8;">URLと合言葉を設定してください</span>
+  </div>
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-bottom:12px;">
+    <div>
+      <label style="display:block;font-size:0.78rem;color:#cbd5e1;margin-bottom:4px;">GAS ウェブアプリURL</label>
+      <input id="dojoGasUrl" type="url" placeholder="https://script.google.com/macros/s/.../exec" style="width:100%;box-sizing:border-box;padding:8px 10px;border-radius:8px;border:1px solid #475569;background:#0f172a;color:#f8fafc;font-size:0.85rem;">
+    </div>
+    <div>
+      <label style="display:block;font-size:0.78rem;color:#cbd5e1;margin-bottom:4px;">道場の合言葉（半角英数字など）</label>
+      <input id="dojoIdInput" type="text" placeholder="例: shogi-dojo-1" style="width:100%;box-sizing:border-box;padding:8px 10px;border-radius:8px;border:1px solid #475569;background:#0f172a;color:#f8fafc;font-size:0.85rem;">
+    </div>
+  </div>
+  <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px;">
+    <button type="button" id="dojoSaveConfigBtn" style="padding:8px 14px;border:none;border-radius:8px;background:#3b82f6;color:#fff;font-weight:bold;cursor:pointer;">💾 設定を保存</button>
+    <button type="button" id="dojoPostKifBtn" style="padding:8px 14px;border:none;border-radius:8px;background:#10b981;color:#fff;font-weight:bold;cursor:pointer;">📤 今の棋譜を道場に投稿</button>
+    <button type="button" id="dojoRefreshBtn" style="padding:8px 14px;border:none;border-radius:8px;background:#6366f1;color:#fff;font-weight:bold;cursor:pointer;">🔄 一覧を更新</button>
+    <button type="button" id="dojoCopyInviteBtn" style="padding:8px 14px;border:1px solid #475569;border-radius:8px;background:#0f172a;color:#e2e8f0;font-weight:bold;cursor:pointer;">🔗 仲間用の招待URLをコピー</button>
+  </div>
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;align-items:start;">
+    <div>
+      <div style="font-size:0.9rem;font-weight:bold;margin-bottom:8px;color:#e2e8f0;">📋 道場の投稿棋譜一覧（最新50局）</div>
+      <div id="dojoGamesList" style="max-height:380px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding-right:4px;">
+        <div style="padding:12px;background:#0f172a;border-radius:8px;color:#94a3b8;font-size:0.85rem;">設定を保存して「一覧を更新」を押すと仲間の棋譜が表示されます。</div>
+      </div>
+    </div>
+    <div style="background:#0f172a;border:1px solid #334155;border-radius:10px;padding:12px;">
+      <div id="dojoViewerTitle" style="font-size:0.9rem;font-weight:bold;color:#fbbf24;margin-bottom:6px;">盤面ビューア（左の一覧から対局を選択）</div>
+      <div id="dojoGoteHand" style="font-size:0.8rem;color:#cbd5e1;margin-bottom:6px;min-height:1.2em;">△後手 持駒: なし</div>
+      <div id="dojoBoardGrid" style="display:grid;grid-template-columns:repeat(9,1fr);aspect-ratio:1/1;max-width:340px;margin:0 auto;background:#eab308;border:2px solid #78350f;"></div>
+      <div id="dojoSenteHand" style="font-size:0.8rem;color:#cbd5e1;margin-top:6px;min-height:1.2em;">▲先手 持駒: なし</div>
+      <div style="display:flex;align-items:center;justify-content:center;gap:6px;margin-top:10px;flex-wrap:wrap;">
+        <button type="button" id="dojoStepFirst" style="padding:6px 10px;border:none;border-radius:6px;background:#334155;color:#fff;cursor:pointer;">|&lt;</button>
+        <button type="button" id="dojoStepPrev" style="padding:6px 12px;border:none;border-radius:6px;background:#334155;color:#fff;cursor:pointer;">◀ 戻る</button>
+        <span id="dojoStepLabel" style="font-size:0.85rem;min-width:84px;text-align:center;">0 / 0 手</span>
+        <button type="button" id="dojoStepNext" style="padding:6px 12px;border:none;border-radius:6px;background:#334155;color:#fff;cursor:pointer;">進む ▶</button>
+        <button type="button" id="dojoStepLast" style="padding:6px 10px;border:none;border-radius:6px;background:#334155;color:#fff;cursor:pointer;">&gt;|</button>
+        <button type="button" id="dojoCopyLoadedKif" style="padding:6px 10px;border:1px solid #475569;border-radius:6px;background:#1e293b;color:#e2e8f0;font-size:0.8rem;cursor:pointer;">KIFコピー</button>
+      </div>
+    </div>
+  </div>
+</section>
+<script src="./dojo.js?v=1"></script>
+<!-- DOJO_END -->
 </body>
 </html>

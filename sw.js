@@ -1,7 +1,7 @@
-const CACHE_NAME = "shogi-ai-recorder-v1";
+const CACHE_NAME = "shogi-ai-recorder-v4";
 const ASSETS = [
   "./",
-  "./index.html",
+  "./index.html", "./dojo.js?v=1",
   "./manifest.json",
   "./classes.json",
   "./shogi_model.onnx",

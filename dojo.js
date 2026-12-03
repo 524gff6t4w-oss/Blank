@@ -1,0 +1,132 @@
+(function(){
+  const LS_URL="shogi_dojo_gas_url_v1",LS_ID="shogi_dojo_id_v1";
+  const $=id=>document.getElementById(id);
+  const urlIn=$("dojoGasUrl"),idIn=$("dojoIdInput"),stEl=$("dojoStatusText"),listEl=$("dojoGamesList");
+  const boardEl=$("dojoBoardGrid"),gHandEl=$("dojoGoteHand"),sHandEl=$("dojoSenteHand"),titleEl=$("dojoViewerTitle"),stepEl=$("dojoStepLabel");
+  if(!urlIn||!boardEl)return;
+  let states=[],idx=0,rawKif="";
+  const setSt=(m,err)=>{stEl.textContent=m;stEl.style.color=err?"#f87171":"#34d399";};
+  const copyTxt=t=>(navigator.clipboard&&navigator.clipboard.writeText?navigator.clipboard.writeText(t):Promise.reject()).catch(()=>{const a=document.createElement("textarea");a.value=t;a.style.cssText="position:fixed;opacity:0";document.body.appendChild(a);a.select();try{document.execCommand("copy");}catch(e){}document.body.removeChild(a);});
+  const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  function getKif(){
+    for(const t of document.querySelectorAll("textarea")){if(!t.closest("#dojoSection")){const v=(t.value||"").trim();if(v&&!v.includes("ここに棋譜が自動記録されます"))return v;}}
+    for(const e of document.querySelectorAll("pre,div")){if(!e.closest("#dojoSection")&&!e.children.length){const v=(e.textContent||"").trim();if(v.includes("手数----指手")||/^\s*1\s+[▲△１-９1-9]/.test(v))return v;}}
+    return "";
+  }
+  function getNames(){
+    let s="",g="";
+    for(const i of document.querySelectorAll("input")){if(i.closest("#dojoSection"))continue;const p=i.placeholder||"";if(p.includes("先手"))s=i.value.trim();if(p.includes("後手"))g=i.value.trim();}
+    return{sente:s||"先手",gote:g||"後手"};
+  }
+  async function loadGames(){
+    const u=urlIn.value.trim(),d=idIn.value.trim();
+    if(!u||!d)return setSt("GAS URL と合言葉を入力してください",true);
+    setSt("道場の棋譜を読み込み中...",false);
+    try{
+      const r=await fetch(u+(u.includes("?")?"&":"?")+"dojoId="+encodeURIComponent(d));
+      const j=await r.json();
+      if(!j.ok)return setSt("読み込みエラー: "+(j.error||"不明"),true);
+      const gs=j.games||[];
+      listEl.innerHTML=gs.length?"":'<div style="padding:12px;background:#0f172a;border-radius:8px;color:#94a3b8;font-size:0.85rem;">この合言葉の棋譜はまだ投稿されていません。</div>';
+      gs.forEach(g=>{
+        const c=document.createElement("div");
+        c.style.cssText="padding:10px 12px;background:#0f172a;border:1px solid #334155;border-radius:8px;display:flex;justify-content:space-between;align-items:center;gap:8px;";
+        c.innerHTML='<div><div style="font-size:0.9rem;font-weight:bold;color:#f8fafc;">▲'+esc(g.sente)+' vs △'+esc(g.gote)+'</div><div style="font-size:0.78rem;color:#94a3b8;">'+esc(g.createdAt)+' ・ 全'+(g.movesCount||0)+'手</div></div>';
+        const b=document.createElement("button");
+        b.type="button";b.textContent="盤面で並べる";
+        b.style.cssText="padding:6px 10px;border:none;border-radius:6px;background:#eab308;color:#0f172a;font-weight:bold;font-size:0.8rem;cursor:pointer;white-space:nowrap;";
+        b.onclick=()=>{rawKif=g.kif||"";states=parseKif(rawKif);idx=0;titleEl.textContent="▲"+g.sente+" vs △"+g.gote+"（"+g.createdAt+"）";draw();};
+        c.appendChild(b);listEl.appendChild(c);
+      });
+      setSt("更新完了（"+gs.length+"局）",false);
+    }catch(e){setSt("通信エラー: URLとアクセス権限を確認してください",true);}
+  }
+  async function postKif(){
+    const u=urlIn.value.trim(),d=idIn.value.trim();
+    if(!u||!d)return setSt("先に GAS URL と合言葉を保存してください",true);
+    const kif=getKif();
+    if(!kif)return setSt("投稿できる棋譜がまだ記録されていません",true);
+    const nm=getNames(),cnt=kif.split(/\r?\n/).filter(l=>/^\s*\d+\s+/.test(l)).length;
+    setSt("道場に棋譜を送信中...",false);
+    try{
+      const r=await fetch(u,{method:"POST",body:JSON.stringify({dojoId:d,sente:nm.sente,gote:nm.gote,movesCount:cnt,kif:kif})});
+      const j=await r.json();
+      if(!j.ok)return setSt("投稿エラー: "+(j.error||"不明"),true);
+      setSt("✅ 道場に棋譜を投稿しました！",false);
+      loadGames();
+    }catch(e){setSt("送信エラー: ネット接続とURLを確認してください",true);}
+  }
+  const FW={"１":1,"２":2,"３":3,"４":4,"５":5,"６":6,"７":7,"８":8,"９":9,"1":1,"2":2,"3":3,"4":4,"5":5,"6":6,"7":7,"8":8,"9":9};
+  const KN={"一":1,"二":2,"三":3,"四":4,"五":5,"六":6,"七":7,"八":8,"九":9,"1":1,"2":2,"3":3,"4":4,"5":5,"6":6,"7":7,"8":8,"9":9};
+  const PR={"歩":"と","香":"杏","桂":"圭","銀":"全","角":"馬","飛":"龍"};
+  const DM={"と":"歩","杏":"香","成香":"香","圭":"桂","成桂":"桂","全":"銀","成銀":"銀","馬":"角","龍":"飛","竜":"飛"};
+  function initSt(){
+    const b=Array.from({length:9},()=>Array(9).fill(null)),bk=["香","桂","銀","金","玉","金","銀","桂","香"];
+    for(let x=0;x<9;x++){b[0][x]={p:bk[x],s:1};b[2][x]={p:"歩",s:1};b[6][x]={p:"歩",s:0};b[8][x]={p:bk[x],s:0};}
+    b[1][1]={p:"飛",s:1};b[1][7]={p:"角",s:1};b[7][7]={p:"飛",s:0};b[7][1]={p:"角",s:0};
+    return{b,h:[{},{}],to:null};
+  }
+  const clSt=s=>({b:s.b.map(r=>r.map(c=>c?{p:c.p,s:c.s}:null)),h:[Object.assign({},s.h[0]),Object.assign({},s.h[1])],to:s.to?[s.to[0],s.to[1]]:null});
+  function parseKif(kif){
+    const out=[initSt()];let cur=clSt(out[0]),prev=null;
+    for(const line of kif.split(/\r?\n/)){
+      const m=line.match(/^\s*(\d+)\s+([^\s(]+(?:\s+[^\s(]+)?)(?:\((\d)(\d)\))?/);
+      if(!m)continue;
+      const n=Number(m[1]);let bd=m[2].replace(/\s+/g,"");
+      if(/^(投了|中断|千日手|持将棋|詰み|切れ負け)/.test(bd))break;
+      let side=(n%2===1)?0:1;
+      if(bd[0]==="▲"||bd[0]==="☗"){side=0;bd=bd.slice(1);}else if(bd[0]==="△"||bd[0]==="☖"){side=1;bd=bd.slice(1);}
+      let tf,tr,rest;
+      if(bd[0]==="同"){if(!prev)continue;tf=prev[0];tr=prev[1];rest=bd.slice(1);}else{tf=FW[bd[0]];tr=KN[bd[1]];rest=bd.slice(2);}
+      if(!tf||!tr)continue;
+      const drop=rest.includes("打"),prom=!drop&&rest.endsWith("成");
+      let pc=rest.replace(/打$/,"").replace(/成$/,"");
+      if(pc==="竜")pc="龍";if(pc==="成香")pc="杏";if(pc==="成桂")pc="圭";if(pc==="成銀")pc="全";if(pc==="王")pc="玉";
+      const nx=clSt(cur),ri=tr-1,ci=9-tf;
+      if(drop){const bs=DM[pc]||pc;if(nx.h[side][bs]>0)nx.h[side][bs]--;nx.b[ri][ci]={p:bs,s:side};}
+      else if(m[3]&&m[4]){
+        const fri=Number(m[4])-1,fci=9-Number(m[3]),mv=nx.b[fri][fci]||{p:pc,s:side};
+        nx.b[fri][fci]=null;
+        const tg=nx.b[ri][ci];
+        if(tg&&tg.s!==side){const cb=DM[tg.p]||tg.p;nx.h[side][cb]=(nx.h[side][cb]||0)+1;}
+        nx.b[ri][ci]={p:prom?(PR[mv.p]||mv.p):mv.p,s:side};
+      }
+      prev=[tf,tr];nx.to=[ri,ci];out.push(nx);cur=nx;
+    }
+    return out;
+  }
+  const fmtH=h=>["飛","角","金","銀","桂","香","歩"].map(p=>h[p]>0?p+(h[p]>1?h[p]:""):"").filter(Boolean).join(" ")||"なし";
+  function draw(){
+    if(!states.length)states=[initSt()];
+    const st=states[idx];boardEl.innerHTML="";
+    for(let r=0;r<9;r++)for(let c=0;c<9;c++){
+      const d=document.createElement("div"),last=st.to&&st.to[0]===r&&st.to[1]===c;
+      d.style.cssText="border:1px solid #92400e;display:flex;align-items:center;justify-content:center;font-weight:bold;font-size:0.95rem;color:#1c1917;user-select:none;"+(last?"background:#fde047;":"");
+      const pc=st.b[r][c];if(pc){d.textContent=pc.p;if(pc.s===1)d.style.transform="rotate(180deg)";}
+      boardEl.appendChild(d);
+    }
+    gHandEl.textContent="△後手 持駒: "+fmtH(st.h[1]);
+    sHandEl.textContent="▲先手 持駒: "+fmtH(st.h[0]);
+    stepEl.textContent=idx+" / "+(states.length-1)+" 手";
+  }
+  $("dojoSaveConfigBtn").onclick=()=>{localStorage.setItem(LS_URL,urlIn.value.trim());localStorage.setItem(LS_ID,idIn.value.trim());setSt("設定を保存しました",false);loadGames();};
+  $("dojoPostKifBtn").onclick=postKif;
+  $("dojoRefreshBtn").onclick=loadGames;
+  $("dojoCopyInviteBtn").onclick=()=>{
+    const u=urlIn.value.trim(),d=idIn.value.trim();
+    if(!u||!d)return setSt("URLと合言葉を入力してからコピーしてください",true);
+    copyTxt(location.origin+location.pathname+"?dojo="+encodeURIComponent(d)+"&gas="+encodeURIComponent(u)).then(()=>setSt("🔗 仲間用の招待URLをコピーしました！",false));
+  };
+  $("dojoStepFirst").onclick=()=>{idx=0;draw();};
+  $("dojoStepPrev").onclick=()=>{if(idx>0){idx--;draw();}};
+  $("dojoStepNext").onclick=()=>{if(idx<states.length-1){idx++;draw();}};
+  $("dojoStepLast").onclick=()=>{idx=states.length-1;draw();};
+  $("dojoCopyLoadedKif").onclick=()=>{if(rawKif)copyTxt(rawKif).then(()=>setSt("表示中の棋譜をコピーしました",false));};
+  draw();
+  const qp=new URLSearchParams(location.search);
+  if(qp.get("gas"))localStorage.setItem(LS_URL,qp.get("gas").trim());
+  if(qp.get("dojo"))localStorage.setItem(LS_ID,qp.get("dojo").trim());
+  urlIn.value=localStorage.getItem(LS_URL)||"";
+  idIn.value=localStorage.getItem(LS_ID)||"";
+  if(urlIn.value&&idIn.value){setSt("接続準備OK（合言葉: "+idIn.value+"）",false);loadGames();}
+})();
