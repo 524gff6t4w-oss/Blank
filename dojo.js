@@ -8,6 +8,26 @@
   const setSt=(m,err)=>{stEl.textContent=m;stEl.style.color=err?"#f87171":"#34d399";};
   const copyTxt=t=>(navigator.clipboard&&navigator.clipboard.writeText?navigator.clipboard.writeText(t):Promise.reject()).catch(()=>{const a=document.createElement("textarea");a.value=t;a.style.cssText="position:fixed;opacity:0";document.body.appendChild(a);a.select();try{document.execCommand("copy");}catch(e){}document.body.removeChild(a);});
   const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+  function applyUnifiedBoardStyle(){
+    let bg="#d89e3a",bd="#4a3210",ff="inherit";
+    for(const el of document.querySelectorAll("div,table")){
+      if(el.closest("#dojoSection"))continue;
+      const cs=getComputedStyle(el);
+      const m=cs.backgroundColor.match(/\d+/g);
+      if(m&&Number(m[0])>170&&Number(m[1])>110&&Number(m[2])<100&&el.offsetWidth>200){
+        bg=cs.backgroundColor;ff=cs.fontFamily||ff;break;
+      }
+    }
+    const card=boardEl.parentElement;
+    if(card)card.style.cssText="background:#161e2e;border:1px solid #2d3748;border-radius:10px;padding:14px;";
+    titleEl.style.cssText="font-size:0.95rem;font-weight:bold;color:#e2e8f0;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid #2d3748;";
+    gHandEl.style.cssText="font-size:0.82rem;color:#cbd5e1;max-width:340px;margin:0 auto 6px;font-weight:600;";
+    sHandEl.style.cssText="font-size:0.82rem;color:#cbd5e1;max-width:340px;margin:6px auto 0;font-weight:600;";
+    boardEl.style.cssText="display:grid;grid-template-columns:repeat(9,1fr);grid-template-rows:repeat(9,1fr);aspect-ratio:9/9.8;width:100%;max-width:340px;margin:0 auto;background:"+bg+";border:2px solid "+bd+";box-shadow:0 4px 12px rgba(0,0,0,0.35);font-family:"+ff+";";
+    return bd;
+  }
+
   function getKif(){
     for(const t of document.querySelectorAll("textarea")){if(!t.closest("#dojoSection")){const v=(t.value||"").trim();if(v&&!v.includes("ここに棋譜が自動記録されます"))return v;}}
     for(const e of document.querySelectorAll("pre,div")){if(!e.closest("#dojoSection")&&!e.children.length){const v=(e.textContent||"").trim();if(v.includes("手数----指手")||/^\s*1\s+[▲△１-９1-9]/.test(v))return v;}}
@@ -34,7 +54,7 @@
         c.innerHTML='<div><div style="font-size:0.9rem;font-weight:bold;color:#f8fafc;">▲'+esc(g.sente)+' vs △'+esc(g.gote)+'</div><div style="font-size:0.78rem;color:#94a3b8;">'+esc(g.createdAt)+' ・ 全'+(g.movesCount||0)+'手</div></div>';
         const b=document.createElement("button");
         b.type="button";b.textContent="盤面で並べる";
-        b.style.cssText="padding:6px 10px;border:none;border-radius:6px;background:#eab308;color:#0f172a;font-weight:bold;font-size:0.8rem;cursor:pointer;white-space:nowrap;";
+        b.style.cssText="padding:6px 10px;border:none;border-radius:6px;background:#d89e3a;color:#111827;font-weight:bold;font-size:0.8rem;cursor:pointer;white-space:nowrap;";
         b.onclick=()=>{rawKif=g.kif||"";states=parseKif(rawKif);idx=0;titleEl.textContent="▲"+g.sente+" vs △"+g.gote+"（"+g.createdAt+"）";draw();};
         c.appendChild(b);listEl.appendChild(c);
       });
@@ -97,11 +117,12 @@
   }
   const fmtH=h=>["飛","角","金","銀","桂","香","歩"].map(p=>h[p]>0?p+(h[p]>1?h[p]:""):"").filter(Boolean).join(" ")||"なし";
   function draw(){
+    const bd=applyUnifiedBoardStyle();
     if(!states.length)states=[initSt()];
     const st=states[idx];boardEl.innerHTML="";
     for(let r=0;r<9;r++)for(let c=0;c<9;c++){
       const d=document.createElement("div"),last=st.to&&st.to[0]===r&&st.to[1]===c;
-      d.style.cssText="border:1px solid #92400e;display:flex;align-items:center;justify-content:center;font-weight:bold;font-size:0.95rem;color:#1c1917;user-select:none;"+(last?"background:#fde047;":"");
+      d.style.cssText="border:1px solid "+bd+";display:flex;align-items:center;justify-content:center;font-weight:800;font-size:1.3rem;line-height:1;color:#111111;user-select:none;"+(last?"background:rgba(255,245,157,0.75);":"");
       const pc=st.b[r][c];if(pc){d.textContent=pc.p;if(pc.s===1)d.style.transform="rotate(180deg)";}
       boardEl.appendChild(d);
     }
