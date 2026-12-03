@@ -2,30 +2,44 @@
   const LS_URL="shogi_dojo_gas_url_v1",LS_ID="shogi_dojo_id_v1";
   const $=id=>document.getElementById(id);
   const urlIn=$("dojoGasUrl"),idIn=$("dojoIdInput"),stEl=$("dojoStatusText"),listEl=$("dojoGamesList");
-  const boardEl=$("dojoBoardGrid"),gHandEl=$("dojoGoteHand"),sHandEl=$("dojoSenteHand"),titleEl=$("dojoViewerTitle"),stepEl=$("dojoStepLabel");
-  if(!urlIn||!boardEl)return;
-  let states=[],idx=0,rawKif="";
+  const origGrid=$("dojoBoardGrid"),gHandEl=$("dojoGoteHand"),sHandEl=$("dojoSenteHand"),titleEl=$("dojoViewerTitle"),stepEl=$("dojoStepLabel");
+  if(!urlIn||!origGrid)return;
+  let states=[],idx=0,rawKif="",cells=[],innerTag="",innerCls="",innerCss="";
   const setSt=(m,err)=>{stEl.textContent=m;stEl.style.color=err?"#f87171":"#34d399";};
   const copyTxt=t=>(navigator.clipboard&&navigator.clipboard.writeText?navigator.clipboard.writeText(t):Promise.reject()).catch(()=>{const a=document.createElement("textarea");a.value=t;a.style.cssText="position:fixed;opacity:0";document.body.appendChild(a);a.select();try{document.execCommand("copy");}catch(e){}document.body.removeChild(a);});
   const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
-  function applyUnifiedBoardStyle(){
-    let bg="#d89e3a",bd="#4a3210",ff="inherit";
-    for(const el of document.querySelectorAll("div,table")){
+  function cloneMainBoard(){
+    let found=null,foundCells=null;
+    for(const el of document.querySelectorAll("div,table,tbody")){
       if(el.closest("#dojoSection"))continue;
-      const cs=getComputedStyle(el);
-      const m=cs.backgroundColor.match(/\d+/g);
-      if(m&&Number(m[0])>170&&Number(m[1])>110&&Number(m[2])<100&&el.offsetWidth>200){
-        bg=cs.backgroundColor;ff=cs.fontFamily||ff;break;
+      const kids=el.tagName==="TABLE"?Array.from(el.querySelectorAll("td")):Array.from(el.children);
+      if(kids.length===81){
+        const txt=el.textContent||"";
+        if(txt.includes("玉")||txt.includes("王")||txt.includes("飛")||txt.includes("歩")){
+          found=el;foundCells=kids;break;
+        }
       }
     }
-    const card=boardEl.parentElement;
-    if(card)card.style.cssText="background:#161e2e;border:1px solid #2d3748;border-radius:10px;padding:14px;";
-    titleEl.style.cssText="font-size:0.95rem;font-weight:bold;color:#e2e8f0;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid #2d3748;";
-    gHandEl.style.cssText="font-size:0.82rem;color:#cbd5e1;max-width:340px;margin:0 auto 6px;font-weight:600;";
-    sHandEl.style.cssText="font-size:0.82rem;color:#cbd5e1;max-width:340px;margin:6px auto 0;font-weight:600;";
-    boardEl.style.cssText="display:grid;grid-template-columns:repeat(9,1fr);grid-template-rows:repeat(9,1fr);aspect-ratio:9/9.8;width:100%;max-width:340px;margin:0 auto;background:"+bg+";border:2px solid "+bd+";box-shadow:0 4px 12px rgba(0,0,0,0.35);font-family:"+ff+";";
-    return bd;
+    if(found&&foundCells){
+      const cloned=found.cloneNode(true);
+      cloned.removeAttribute("id");
+      cloned.querySelectorAll("[id]").forEach(n=>n.removeAttribute("id"));
+      cloned.style.margin="0 auto";
+      origGrid.replaceWith(cloned);
+      cells=cloned.tagName==="TABLE"?Array.from(cloned.querySelectorAll("td")):Array.from(cloned.children);
+      cells.forEach(c=>{c.dataset.origBg=c.style.backgroundColor||"";});
+      const smp=cells[0]&&cells[0].firstElementChild;
+      if(smp){innerTag=smp.tagName.toLowerCase();innerCls=smp.className;innerCss=smp.style.cssText;}
+      return;
+    }
+    origGrid.style.cssText="display:grid;grid-template-columns:repeat(9,1fr);grid-template-rows:repeat(9,1fr);aspect-ratio:9/9.8;width:100%;max-width:360px;margin:0 auto;background:#d89e3a;border:2px solid #4a3210;";
+    origGrid.innerHTML="";cells=[];
+    for(let i=0;i<81;i++){
+      const d=document.createElement("div");
+      d.style.cssText="border:1px solid #4a3210;display:flex;align-items:center;justify-content:center;font-weight:bold;font-size:1.35rem;color:#111;";
+      d.dataset.origBg="";origGrid.appendChild(d);cells.push(d);
+    }
   }
 
   function getKif(){
@@ -117,14 +131,24 @@
   }
   const fmtH=h=>["飛","角","金","銀","桂","香","歩"].map(p=>h[p]>0?p+(h[p]>1?h[p]:""):"").filter(Boolean).join(" ")||"なし";
   function draw(){
-    const bd=applyUnifiedBoardStyle();
     if(!states.length)states=[initSt()];
-    const st=states[idx];boardEl.innerHTML="";
+    const st=states[idx];
     for(let r=0;r<9;r++)for(let c=0;c<9;c++){
-      const d=document.createElement("div"),last=st.to&&st.to[0]===r&&st.to[1]===c;
-      d.style.cssText="border:1px solid "+bd+";display:flex;align-items:center;justify-content:center;font-weight:800;font-size:1.3rem;line-height:1;color:#111111;user-select:none;"+(last?"background:rgba(255,245,157,0.75);":"");
-      const pc=st.b[r][c];if(pc){d.textContent=pc.p;if(pc.s===1)d.style.transform="rotate(180deg)";}
-      boardEl.appendChild(d);
+      const cell=cells[r*9+c];if(!cell)continue;
+      const last=st.to&&st.to[0]===r&&st.to[1]===c;
+      cell.style.backgroundColor=last?"rgba(255,245,157,0.75)":(cell.dataset.origBg||"");
+      const pc=st.b[r][c];
+      if(innerTag){
+        if(pc){
+          let el=cell.firstElementChild;
+          if(!el){el=document.createElement(innerTag);cell.innerHTML="";cell.appendChild(el);}
+          el.className=innerCls;el.style.cssText=innerCss;el.textContent=pc.p;
+          el.style.transform=pc.s===1?"rotate(180deg)":"none";
+        }else{cell.innerHTML="";}
+      }else{
+        cell.textContent=pc?pc.p:"";
+        cell.style.transform=pc&&pc.s===1?"rotate(180deg)":"none";
+      }
     }
     gHandEl.textContent="△後手 持駒: "+fmtH(st.h[1]);
     sHandEl.textContent="▲先手 持駒: "+fmtH(st.h[0]);
@@ -143,7 +167,7 @@
   $("dojoStepNext").onclick=()=>{if(idx<states.length-1){idx++;draw();}};
   $("dojoStepLast").onclick=()=>{idx=states.length-1;draw();};
   $("dojoCopyLoadedKif").onclick=()=>{if(rawKif)copyTxt(rawKif).then(()=>setSt("表示中の棋譜をコピーしました",false));};
-  draw();
+  cloneMainBoard();draw();
   const qp=new URLSearchParams(location.search);
   if(qp.get("gas"))localStorage.setItem(LS_URL,qp.get("gas").trim());
   if(qp.get("dojo"))localStorage.setItem(LS_ID,qp.get("dojo").trim());
