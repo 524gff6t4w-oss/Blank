@@ -29,9 +29,10 @@
 
   function setupPageSwitcher(){
     recordEls=Array.from(document.body.children).filter(el=>el!==sec&&el.tagName!=="SCRIPT"&&el.tagName!=="STYLE"&&el.id!=="appPageNav");
+    recordEls.forEach(el=>{el.dataset.prevDisplay=el.style.display;});
     const nav=document.createElement("div");
     nav.id="appPageNav";
-    nav.style.cssText="position:sticky;top:0;z-index:9999;background:#0b1120;border-bottom:1px solid #334155;padding:8px 12px;display:flex;align-items:center;justify-content:center;gap:10px;box-shadow:0 2px 10px rgba(0,0,0,0.45);";
+    nav.style.cssText="position:sticky;top:0;z-index:900;background:#0b1120;border-bottom:1px solid #334155;padding:8px 12px;display:flex;align-items:center;justify-content:center;gap:10px;box-shadow:0 2px 10px rgba(0,0,0,0.45);";
     nav.innerHTML=
       '<button type="button" id="navBtnRecord" style="flex:1;max-width:240px;padding:9px 14px;border:none;border-radius:8px;font-weight:bold;font-size:0.92rem;cursor:pointer;transition:0.15s;">📷 棋譜記録</button>'+
       '<button type="button" id="navBtnDojo" style="flex:1;max-width:240px;padding:9px 14px;border:none;border-radius:8px;font-weight:bold;font-size:0.92rem;cursor:pointer;transition:0.15s;">🏯 将棋道場</button>';
@@ -46,13 +47,23 @@
   }
 
   function switchTab(tab,pushHash){
+    const prevTab=currentTab;
     currentTab=tab;
     const isDojo=(tab==="dojo");
-    recordEls.forEach(el=>{
-      if(!el.dataset.origDisp)el.dataset.origDisp=getComputedStyle(el).display||"block";
-      el.style.display=isDojo?"none":(el.dataset.origDisp==="none"?"block":el.dataset.origDisp);
-    });
-    sec.style.display=isDojo?"block":"none";
+    if(isDojo){
+      recordEls.forEach(el=>{
+        if(prevTab!=="dojo")el.dataset.prevDisplay=el.style.display;
+        el.style.display="none";
+      });
+      sec.style.display="block";
+    }else{
+      if(prevTab==="dojo"){
+        recordEls.forEach(el=>{
+          el.style.display=el.dataset.prevDisplay!==undefined?el.dataset.prevDisplay:"";
+        });
+      }
+      sec.style.display="none";
+    }
 
     const bRec=$("navBtnRecord"),bDojo=$("navBtnDojo");
     if(bRec&&bDojo){
