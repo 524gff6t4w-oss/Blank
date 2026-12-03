@@ -1,37 +1,115 @@
 (function(){
   const LS_URL="shogi_dojo_gas_url_v1",LS_ID="shogi_dojo_id_v1";
   const $=id=>document.getElementById(id);
-  const urlIn=$("dojoGasUrl"),idIn=$("dojoIdInput"),stEl=$("dojoStatusText"),listEl=$("dojoGamesList");
+  const sec=$("dojoSection"),urlIn=$("dojoGasUrl"),idIn=$("dojoIdInput"),stEl=$("dojoStatusText"),listEl=$("dojoGamesList");
   const origGrid=$("dojoBoardGrid"),gHandEl=$("dojoGoteHand"),sHandEl=$("dojoSenteHand"),titleEl=$("dojoViewerTitle"),stepEl=$("dojoStepLabel");
-  if(!urlIn||!origGrid)return;
+  if(!sec||!urlIn||!origGrid)return;
+
   let states=[],idx=0,rawKif="",cells=[],innerTag="",innerCls="",innerCss="";
+  let currentTab="record",recordEls=[];
+
   const setSt=(m,err)=>{stEl.textContent=m;stEl.style.color=err?"#f87171":"#34d399";};
   const copyTxt=t=>(navigator.clipboard&&navigator.clipboard.writeText?navigator.clipboard.writeText(t):Promise.reject()).catch(()=>{const a=document.createElement("textarea");a.value=t;a.style.cssText="position:fixed;opacity:0";document.body.appendChild(a);a.select();try{document.execCommand("copy");}catch(e){}document.body.removeChild(a);});
   const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
-  function applyCompactLayout(){
-    const sec=$("dojoSection");
-    if(sec){
-      sec.style.margin="12px auto 16px";
-      sec.style.padding="12px 14px";
+  function saveCreds(u,d){
+    try{localStorage.setItem(LS_URL,u);localStorage.setItem(LS_ID,d);}catch(e){}
+    const maxAge="max-age=31536000;path=/;SameSite=Lax";
+    document.cookie=LS_URL+"="+encodeURIComponent(u)+";"+maxAge;
+    document.cookie=LS_ID+"="+encodeURIComponent(d)+";"+maxAge;
+  }
+  function loadCreds(){
+    let u="",d="";
+    try{u=localStorage.getItem(LS_URL)||"";d=localStorage.getItem(LS_ID)||"";}catch(e){}
+    const ck=document.cookie.split(";").map(s=>s.trim());
+    if(!u){const f=ck.find(s=>s.startsWith(LS_URL+"="));if(f)u=decodeURIComponent(f.split("=").slice(1).join("="));}
+    if(!d){const f=ck.find(s=>s.startsWith(LS_ID+"="));if(f)d=decodeURIComponent(f.split("=").slice(1).join("="));}
+    return{u:u.trim(),d:d.trim()};
+  }
+
+  function setupPageSwitcher(){
+    recordEls=Array.from(document.body.children).filter(el=>el!==sec&&el.tagName!=="SCRIPT"&&el.tagName!=="STYLE"&&el.id!=="appPageNav");
+    const nav=document.createElement("div");
+    nav.id="appPageNav";
+    nav.style.cssText="position:sticky;top:0;z-index:9999;background:#0b1120;border-bottom:1px solid #334155;padding:8px 12px;display:flex;align-items:center;justify-content:center;gap:10px;box-shadow:0 2px 10px rgba(0,0,0,0.45);";
+    nav.innerHTML=
+      '<button type="button" id="navBtnRecord" style="flex:1;max-width:240px;padding:9px 14px;border:none;border-radius:8px;font-weight:bold;font-size:0.92rem;cursor:pointer;transition:0.15s;">📷 棋譜記録</button>'+
+      '<button type="button" id="navBtnDojo" style="flex:1;max-width:240px;padding:9px 14px;border:none;border-radius:8px;font-weight:bold;font-size:0.92rem;cursor:pointer;transition:0.15s;">🏯 将棋道場</button>';
+    document.body.insertBefore(nav,document.body.firstChild);
+
+    $("navBtnRecord").onclick=()=>switchTab("record",true);
+    $("navBtnDojo").onclick=()=>switchTab("dojo",true);
+    window.addEventListener("hashchange",()=>{
+      const h=location.hash==="#dojo"?"dojo":"record";
+      if(h!==currentTab)switchTab(h,false);
+    });
+  }
+
+  function switchTab(tab,pushHash){
+    currentTab=tab;
+    const isDojo=(tab==="dojo");
+    recordEls.forEach(el=>{
+      if(!el.dataset.origDisp)el.dataset.origDisp=getComputedStyle(el).display||"block";
+      el.style.display=isDojo?"none":(el.dataset.origDisp==="none"?"block":el.dataset.origDisp);
+    });
+    sec.style.display=isDojo?"block":"none";
+
+    const bRec=$("navBtnRecord"),bDojo=$("navBtnDojo");
+    if(bRec&&bDojo){
+      bRec.style.background=isDojo?"#1e293b":"#2563eb";
+      bRec.style.color=isDojo?"#94a3b8":"#ffffff";
+      bDojo.style.background=isDojo?"#d97706":"#1e293b";
+      bDojo.style.color=isDojo?"#ffffff":"#94a3b8";
     }
-    if(listEl)listEl.style.maxHeight="340px";
+    if(pushHash){
+      try{history.replaceState(null,"",isDojo?"#dojo":"#record");}catch(e){}
+    }
+    window.scrollTo(0,0);
+  }
+
+  function setupCollapsibleConfig(){
+    const inputGrid=urlIn.parentElement&&urlIn.parentElement.parentElement;
+    if(!inputGrid)return;
+    const bar=document.createElement("div");
+    bar.id="dojoSavedBar";
+    bar.style.cssText="display:none;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:8px 12px;margin-bottom:10px;background:#0f172a;border:1px solid #334155;border-radius:8px;font-size:0.85rem;";
+    bar.innerHTML='<span id="dojoSavedSummary" style="color:#cbd5e1;"></span><button type="button" id="dojoEditCredsBtn" style="padding:5px 10px;border:1px solid #475569;border-radius:6px;background:#1e293b;color:#e2e8f0;font-size:0.8rem;cursor:pointer;">⚙️ URL・合言葉を変更</button>';
+    inputGrid.parentNode.insertBefore(bar,inputGrid);
+
+    $("dojoEditCredsBtn").onclick=()=>{
+      const open=(inputGrid.style.display==="none");
+      inputGrid.style.display=open?"grid":"none";
+      $("dojoEditCredsBtn").textContent=open?"▲ 閉じる":"⚙️ URL・合言葉を変更";
+    };
+  }
+
+  function updateCredsUI(collapseIfReady){
+    const u=urlIn.value.trim(),d=idIn.value.trim();
+    const inputGrid=urlIn.parentElement&&urlIn.parentElement.parentElement;
+    const bar=$("dojoSavedBar"),sum=$("dojoSavedSummary");
+    if(!inputGrid||!bar||!sum)return;
+    if(u&&d){
+      bar.style.display="flex";
+      sum.textContent="🔒 保存済み（合言葉: "+d+"）";
+      if(collapseIfReady){
+        inputGrid.style.display="none";
+        $("dojoEditCredsBtn").textContent="⚙️ URL・合言葉を変更";
+      }
+    }else{
+      bar.style.display="none";
+      inputGrid.style.display="grid";
+    }
+  }
+
+  function applyCompactLayout(){
+    sec.style.margin="10px auto 16px";
+    sec.style.padding="12px 14px";
+    if(listEl)listEl.style.maxHeight="360px";
     const card=origGrid.parentElement;
     if(card)card.style.padding="10px 12px";
-    if(titleEl){
-      titleEl.style.fontSize="0.88rem";
-      titleEl.style.marginBottom="4px";
-    }
-    if(gHandEl){
-      gHandEl.style.maxWidth="310px";
-      gHandEl.style.margin="0 auto 4px";
-      gHandEl.style.fontSize="0.78rem";
-    }
-    if(sHandEl){
-      sHandEl.style.maxWidth="310px";
-      sHandEl.style.margin="4px auto 0";
-      sHandEl.style.fontSize="0.78rem";
-    }
+    if(titleEl){titleEl.style.fontSize="0.88rem";titleEl.style.marginBottom="4px";}
+    if(gHandEl){gHandEl.style.maxWidth="310px";gHandEl.style.margin="0 auto 4px";gHandEl.style.fontSize="0.78rem";}
+    if(sHandEl){sHandEl.style.maxWidth="310px";sHandEl.style.margin="4px auto 0";sHandEl.style.fontSize="0.78rem";}
     const ctrl=stepEl&&stepEl.parentElement;
     if(ctrl)ctrl.style.marginTop="6px";
   }
@@ -44,9 +122,7 @@
       const kids=el.tagName==="TABLE"?Array.from(el.querySelectorAll("td")):Array.from(el.children);
       if(kids.length===81){
         const txt=el.textContent||"";
-        if(txt.includes("玉")||txt.includes("王")||txt.includes("飛")||txt.includes("歩")){
-          found=el;foundCells=kids;break;
-        }
+        if(txt.includes("玉")||txt.includes("王")||txt.includes("飛")||txt.includes("歩")){found=el;foundCells=kids;break;}
       }
     }
     if(found&&foundCells){
@@ -54,20 +130,17 @@
       cloned.removeAttribute("id");
       cloned.querySelectorAll("[id]").forEach(n=>n.removeAttribute("id"));
       cloned.style.width="100%";
-      cloned.style.maxWidth="min(310px, 41vh)";
+      cloned.style.maxWidth="min(310px, 42vh)";
       cloned.style.margin="0 auto";
       cloned.style.boxSizing="border-box";
       origGrid.replaceWith(cloned);
       cells=cloned.tagName==="TABLE"?Array.from(cloned.querySelectorAll("td")):Array.from(cloned.children);
-      cells.forEach(c=>{
-        c.dataset.origBg=c.style.backgroundColor||"";
-        c.style.fontSize="clamp(13px, 2.1vw, 18px)";
-      });
+      cells.forEach(c=>{c.dataset.origBg=c.style.backgroundColor||"";c.style.fontSize="clamp(13px, 2.1vw, 18px)";});
       const smp=cells[0]&&cells[0].firstElementChild;
       if(smp){innerTag=smp.tagName.toLowerCase();innerCls=smp.className;innerCss=smp.style.cssText;}
       return;
     }
-    origGrid.style.cssText="display:grid;grid-template-columns:repeat(9,1fr);grid-template-rows:repeat(9,1fr);aspect-ratio:9/9.8;width:100%;max-width:min(310px, 41vh);margin:0 auto;background:#d89e3a;border:2px solid #4a3210;";
+    origGrid.style.cssText="display:grid;grid-template-columns:repeat(9,1fr);grid-template-rows:repeat(9,1fr);aspect-ratio:9/9.8;width:100%;max-width:min(310px, 42vh);margin:0 auto;background:#d89e3a;border:2px solid #4a3210;";
     origGrid.innerHTML="";cells=[];
     for(let i=0;i<81;i++){
       const d=document.createElement("div");
@@ -86,9 +159,11 @@
     for(const i of document.querySelectorAll("input")){if(i.closest("#dojoSection"))continue;const p=i.placeholder||"";if(p.includes("先手"))s=i.value.trim();if(p.includes("後手"))g=i.value.trim();}
     return{sente:s||"先手",gote:g||"後手"};
   }
+
   async function loadGames(){
     const u=urlIn.value.trim(),d=idIn.value.trim();
     if(!u||!d)return setSt("GAS URL と合言葉を入力してください",true);
+    saveCreds(u,d);
     setSt("道場の棋譜を読み込み中...",false);
     try{
       const r=await fetch(u+(u.includes("?")?"&":"?")+"dojoId="+encodeURIComponent(d));
@@ -109,9 +184,11 @@
       setSt("更新完了（"+gs.length+"局）",false);
     }catch(e){setSt("通信エラー: URLとアクセス権限を確認してください",true);}
   }
+
   async function postKif(){
     const u=urlIn.value.trim(),d=idIn.value.trim();
-    if(!u||!d)return setSt("先に GAS URL と合言葉を保存してください",true);
+    if(!u||!d)return setSt("先に GAS URL と合言葉を入力してください",true);
+    saveCreds(u,d);
     const kif=getKif();
     if(!kif)return setSt("投稿できる棋譜がまだ記録されていません",true);
     const nm=getNames(),cnt=kif.split(/\r?\n/).filter(l=>/^\s*\d+\s+/.test(l)).length;
@@ -124,6 +201,7 @@
       loadGames();
     }catch(e){setSt("送信エラー: ネット接続とURLを確認してください",true);}
   }
+
   const FW={"１":1,"２":2,"３":3,"４":4,"５":5,"６":6,"７":7,"８":8,"９":9,"1":1,"2":2,"3":3,"4":4,"5":5,"6":6,"7":7,"8":8,"9":9};
   const KN={"一":1,"二":2,"三":3,"四":4,"五":5,"六":6,"七":7,"八":8,"九":9,"1":1,"2":2,"3":3,"4":4,"5":5,"6":6,"7":7,"8":8,"9":9};
   const PR={"歩":"と","香":"杏","桂":"圭","銀":"全","角":"馬","飛":"龍"};
@@ -190,24 +268,52 @@
     sHandEl.textContent="▲先手 持駒: "+fmtH(st.h[0]);
     stepEl.textContent=idx+" / "+(states.length-1)+" 手";
   }
-  $("dojoSaveConfigBtn").onclick=()=>{localStorage.setItem(LS_URL,urlIn.value.trim());localStorage.setItem(LS_ID,idIn.value.trim());setSt("設定を保存しました",false);loadGames();};
+
+  const onAutoSave=()=>{
+    saveCreds(urlIn.value.trim(),idIn.value.trim());
+    updateCredsUI(false);
+  };
+  urlIn.addEventListener("input",onAutoSave);
+  idIn.addEventListener("input",onAutoSave);
+
+  $("dojoSaveConfigBtn").onclick=()=>{
+    saveCreds(urlIn.value.trim(),idIn.value.trim());
+    updateCredsUI(true);
+    setSt("設定を自動保存しました",false);
+    loadGames();
+  };
   $("dojoPostKifBtn").onclick=postKif;
   $("dojoRefreshBtn").onclick=loadGames;
   $("dojoCopyInviteBtn").onclick=()=>{
     const u=urlIn.value.trim(),d=idIn.value.trim();
     if(!u||!d)return setSt("URLと合言葉を入力してからコピーしてください",true);
-    copyTxt(location.origin+location.pathname+"?dojo="+encodeURIComponent(d)+"&gas="+encodeURIComponent(u)).then(()=>setSt("🔗 仲間用の招待URLをコピーしました！",false));
+    saveCreds(u,d);
+    copyTxt(location.origin+location.pathname+"?dojo="+encodeURIComponent(d)+"&gas="+encodeURIComponent(u)+"#dojo").then(()=>setSt("🔗 仲間用の招待URLをコピーしました！",false));
   };
   $("dojoStepFirst").onclick=()=>{idx=0;draw();};
   $("dojoStepPrev").onclick=()=>{if(idx>0){idx--;draw();}};
   $("dojoStepNext").onclick=()=>{if(idx<states.length-1){idx++;draw();}};
   $("dojoStepLast").onclick=()=>{idx=states.length-1;draw();};
   $("dojoCopyLoadedKif").onclick=()=>{if(rawKif)copyTxt(rawKif).then(()=>setSt("表示中の棋譜をコピーしました",false));};
-  cloneMainBoard();draw();
+
+  cloneMainBoard();
+  draw();
+  setupCollapsibleConfig();
+  setupPageSwitcher();
+
+  const saved=loadCreds();
   const qp=new URLSearchParams(location.search);
-  if(qp.get("gas"))localStorage.setItem(LS_URL,qp.get("gas").trim());
-  if(qp.get("dojo"))localStorage.setItem(LS_ID,qp.get("dojo").trim());
-  urlIn.value=localStorage.getItem(LS_URL)||"";
-  idIn.value=localStorage.getItem(LS_ID)||"";
-  if(urlIn.value&&idIn.value){setSt("接続準備OK（合言葉: "+idIn.value+"）",false);loadGames();}
+  const finalUrl=(qp.get("gas")||saved.u).trim();
+  const finalId=(qp.get("dojo")||saved.d).trim();
+  urlIn.value=finalUrl;
+  idIn.value=finalId;
+  if(finalUrl||finalId)saveCreds(finalUrl,finalId);
+  updateCredsUI(true);
+
+  if(finalUrl&&finalId){
+    setSt("接続準備OK（合言葉: "+finalId+"）",false);
+    loadGames();
+  }
+  const startTab=(location.hash==="#dojo"||(qp.get("dojo")&&qp.get("gas")))?"dojo":"record";
+  switchTab(startTab,false);
 })();
