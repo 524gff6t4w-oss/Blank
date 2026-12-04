@@ -7,6 +7,7 @@
 
   let states=[],idx=0,rawKif="",cells=[],innerTag="",innerCls="",innerCss="";
   let currentTab="record",recordEls=[];
+  let allGames=[],selectedMonth="ALL";
 
   const setSt=(m,err)=>{stEl.textContent=m;stEl.style.color=err?"#f87171":"#34d399";};
   const copyTxt=t=>(navigator.clipboard&&navigator.clipboard.writeText?navigator.clipboard.writeText(t):Promise.reject()).catch(()=>{const a=document.createElement("textarea");a.value=t;a.style.cssText="position:fixed;opacity:0";document.body.appendChild(a);a.select();try{document.execCommand("copy");}catch(e){}document.body.removeChild(a);});
@@ -112,10 +113,89 @@
     }
   }
 
+  function setupMonthNav(){
+    if(!listEl||$("dojoMonthNav"))return;
+    const hdr=listEl.previousElementSibling;
+    if(hdr&&hdr.textContent.includes("道場の投稿棋譜一覧")){
+      hdr.id="dojoListHeading";
+      hdr.textContent="📒 道場の投稿棋譜一覧";
+    }
+    const nav=document.createElement("div");
+    nav.id="dojoMonthNav";
+    nav.style.cssText="display:none;gap:6px;overflow-x:auto;padding-bottom:6px;margin-bottom:8px;-webkit-overflow-scrolling:touch;";
+    listEl.parentNode.insertBefore(nav,listEl);
+  }
+
+  function getMonthKey(createdAt){
+    const m=String(createdAt||"").match(/(\d{4})[\/\-](\d{1,2})/);
+    if(!m)return"UNKNOWN";
+    return m[1]+"-"+m[2].padStart(2,"0");
+  }
+  function formatMonthLabel(key){
+    if(key==="ALL")return"すべて";
+    if(key==="UNKNOWN")return"日付不明";
+    const p=key.split("-");
+    return p[0]+"年"+Number(p[1])+"月";
+  }
+
+  function renderGamesByMonth(keepCurrentSelection){
+    setupMonthNav();
+    const hdr=$("dojoListHeading");
+    if(hdr)hdr.textContent="📒 道場の投稿棋譜一覧（全"+allGames.length+"局）";
+
+    const nav=$("dojoMonthNav");
+    if(!allGames.length){
+      if(nav)nav.style.display="none";
+      listEl.innerHTML='<div style="padding:12px;background:#0f172a;border-radius:8px;color:#94a3b8;font-size:0.85rem;">この合言葉の棋譜はまだ投稿されていません。</div>';
+      return;
+    }
+
+    const monthOrder=[];
+    const counts={};
+    allGames.forEach(g=>{
+      const k=getMonthKey(g.createdAt);
+      if(!counts[k]){counts[k]=0;monthOrder.push(k);}
+      counts[k]++;
+    });
+
+    if(!keepCurrentSelection||(selectedMonth!=="ALL"&&!counts[selectedMonth])){
+      selectedMonth=monthOrder[0];
+    }
+
+    if(nav){
+      nav.style.display="flex";
+      nav.innerHTML="";
+      const keys=monthOrder.concat(["ALL"]);
+      keys.forEach(k=>{
+        const btn=document.createElement("button");
+        btn.type="button";
+        const active=(selectedMonth===k);
+        const cnt=(k==="ALL")?allGames.length:counts[k];
+        btn.textContent=formatMonthLabel(k)+" ("+cnt+")";
+        btn.style.cssText="padding:6px 11px;border-radius:999px;border:1px solid "+(active?"#d89e3a":"#334155")+";background:"+(active?"#d89e3a":"#1e293b")+";color:"+(active?"#111827":"#cbd5e1")+";font-weight:bold;font-size:0.8rem;cursor:pointer;white-space:nowrap;flex-shrink:0;";
+        btn.onclick=()=>{selectedMonth=k;renderGamesByMonth(true);};
+        nav.appendChild(btn);
+      });
+    }
+
+    const filtered=(selectedMonth==="ALL")?allGames:allGames.filter(g=>getMonthKey(g.createdAt)===selectedMonth);
+    listEl.innerHTML="";
+    filtered.forEach(g=>{
+      const c=document.createElement("div");
+      c.style.cssText="padding:10px 12px;background:#0f172a;border:1px solid #334155;border-radius:8px;display:flex;justify-content:space-between;align-items:center;gap:8px;";
+      c.innerHTML='<div><div style="font-size:0.9rem;font-weight:bold;color:#f8fafc;">▲'+esc(g.sente)+' vs △'+esc(g.gote)+'</div><div style="font-size:0.78rem;color:#94a3b8;">'+esc(g.createdAt)+' ・ 全'+(g.movesCount||0)+'手</div></div>';
+      const b=document.createElement("button");
+      b.type="button";b.textContent="盤面で並べる";
+      b.style.cssText="padding:6px 10px;border:none;border-radius:6px;background:#d89e3a;color:#111827;font-weight:bold;font-size:0.8rem;cursor:pointer;white-space:nowrap;";
+      b.onclick=()=>{rawKif=g.kif||"";states=parseKif(rawKif);idx=0;titleEl.textContent="▲"+g.sente+" vs △"+g.gote+"（"+g.createdAt+"）";draw();};
+      c.appendChild(b);listEl.appendChild(c);
+    });
+  }
+
   function applyCompactLayout(){
     sec.style.margin="10px auto 16px";
     sec.style.padding="12px 14px";
-    if(listEl)listEl.style.maxHeight="360px";
+    if(listEl)listEl.style.maxHeight="340px";
     const card=origGrid.parentElement;
     if(card)card.style.padding="10px 12px";
     if(titleEl){titleEl.style.fontSize="0.88rem";titleEl.style.marginBottom="4px";}
@@ -171,7 +251,7 @@
     return{sente:s||"先手",gote:g||"後手"};
   }
 
-  async function loadGames(){
+  async function loadGames(keepMonth){
     const u=urlIn.value.trim(),d=idIn.value.trim();
     if(!u||!d)return setSt("GAS URL と合言葉を入力してください",true);
     saveCreds(u,d);
@@ -180,19 +260,9 @@
       const r=await fetch(u+(u.includes("?")?"&":"?")+"dojoId="+encodeURIComponent(d));
       const j=await r.json();
       if(!j.ok)return setSt("読み込みエラー: "+(j.error||"不明"),true);
-      const gs=j.games||[];
-      listEl.innerHTML=gs.length?"":'<div style="padding:12px;background:#0f172a;border-radius:8px;color:#94a3b8;font-size:0.85rem;">この合言葉の棋譜はまだ投稿されていません。</div>';
-      gs.forEach(g=>{
-        const c=document.createElement("div");
-        c.style.cssText="padding:10px 12px;background:#0f172a;border:1px solid #334155;border-radius:8px;display:flex;justify-content:space-between;align-items:center;gap:8px;";
-        c.innerHTML='<div><div style="font-size:0.9rem;font-weight:bold;color:#f8fafc;">▲'+esc(g.sente)+' vs △'+esc(g.gote)+'</div><div style="font-size:0.78rem;color:#94a3b8;">'+esc(g.createdAt)+' ・ 全'+(g.movesCount||0)+'手</div></div>';
-        const b=document.createElement("button");
-        b.type="button";b.textContent="盤面で並べる";
-        b.style.cssText="padding:6px 10px;border:none;border-radius:6px;background:#d89e3a;color:#111827;font-weight:bold;font-size:0.8rem;cursor:pointer;white-space:nowrap;";
-        b.onclick=()=>{rawKif=g.kif||"";states=parseKif(rawKif);idx=0;titleEl.textContent="▲"+g.sente+" vs △"+g.gote+"（"+g.createdAt+"）";draw();};
-        c.appendChild(b);listEl.appendChild(c);
-      });
-      setSt("更新完了（"+gs.length+"局）",false);
+      allGames=j.games||[];
+      renderGamesByMonth(Boolean(keepMonth));
+      setSt("更新完了（全"+allGames.length+"局）",false);
     }catch(e){setSt("通信エラー: URLとアクセス権限を確認してください",true);}
   }
 
@@ -209,7 +279,7 @@
       const j=await r.json();
       if(!j.ok)return setSt("投稿エラー: "+(j.error||"不明"),true);
       setSt("✅ 道場に棋譜を投稿しました！",false);
-      loadGames();
+      loadGames(false);
     }catch(e){setSt("送信エラー: ネット接続とURLを確認してください",true);}
   }
 
@@ -291,10 +361,10 @@
     saveCreds(urlIn.value.trim(),idIn.value.trim());
     updateCredsUI(true);
     setSt("設定を自動保存しました",false);
-    loadGames();
+    loadGames(false);
   };
   $("dojoPostKifBtn").onclick=postKif;
-  $("dojoRefreshBtn").onclick=loadGames;
+  $("dojoRefreshBtn").onclick=()=>loadGames(true);
   $("dojoCopyInviteBtn").onclick=()=>{
     const u=urlIn.value.trim(),d=idIn.value.trim();
     if(!u||!d)return setSt("URLと合言葉を入力してからコピーしてください",true);
@@ -310,6 +380,7 @@
   cloneMainBoard();
   draw();
   setupCollapsibleConfig();
+  setupMonthNav();
   setupPageSwitcher();
 
   const saved=loadCreds();
@@ -323,7 +394,7 @@
 
   if(finalUrl&&finalId){
     setSt("接続準備OK（合言葉: "+finalId+"）",false);
-    loadGames();
+    loadGames(false);
   }
   const startTab=(location.hash==="#dojo"||(qp.get("dojo")&&qp.get("gas")))?"dojo":"record";
   switchTab(startTab,false);
