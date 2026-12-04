@@ -7,7 +7,7 @@
 
   let states=[],idx=0,rawKif="",cells=[],innerTag="",innerCls="",innerCss="";
   let currentTab="record",recordEls=[];
-  let allGames=[],selectedMonth="ALL";
+  let allGames=[],selectedMonth="ALL",isFlipped=false;
 
   const setSt=(m,err)=>{stEl.textContent=m;stEl.style.color=err?"#f87171":"#34d399";};
   const copyTxt=t=>(navigator.clipboard&&navigator.clipboard.writeText?navigator.clipboard.writeText(t):Promise.reject()).catch(()=>{const a=document.createElement("textarea");a.value=t;a.style.cssText="position:fixed;opacity:0";document.body.appendChild(a);a.select();try{document.execCommand("copy");}catch(e){}document.body.removeChild(a);});
@@ -202,7 +202,26 @@
     if(gHandEl){gHandEl.style.maxWidth="310px";gHandEl.style.margin="0 auto 4px";gHandEl.style.fontSize="0.78rem";}
     if(sHandEl){sHandEl.style.maxWidth="310px";sHandEl.style.margin="4px auto 0";sHandEl.style.fontSize="0.78rem";}
     const ctrl=stepEl&&stepEl.parentElement;
-    if(ctrl)ctrl.style.marginTop="6px";
+    if(ctrl){ctrl.style.marginTop="6px";ctrl.style.flexWrap="wrap";}
+  }
+
+  function setupFlipButton(){
+    const copyBtn=$("dojoCopyLoadedKif");
+    if(!copyBtn||$("dojoFlipBoardBtn"))return;
+    const btn=document.createElement("button");
+    btn.type="button";
+    btn.id="dojoFlipBoardBtn";
+    btn.textContent="🔄 反転";
+    btn.style.cssText="padding:6px 10px;border:1px solid #475569;border-radius:6px;background:#1e293b;color:#f8fafc;font-weight:bold;font-size:0.8rem;cursor:pointer;white-space:nowrap;";
+    btn.onclick=()=>{
+      isFlipped=!isFlipped;
+      btn.textContent=isFlipped?"🔄 反転中":"🔄 反転";
+      btn.style.background=isFlipped?"#d89e3a":"#1e293b";
+      btn.style.color=isFlipped?"#111827":"#f8fafc";
+      btn.style.borderColor=isFlipped?"#d89e3a":"#475569";
+      draw();
+    };
+    copyBtn.parentNode.insertBefore(btn,copyBtn);
   }
 
   function cloneMainBoard(){
@@ -328,9 +347,11 @@
     const st=states[idx];
     for(let r=0;r<9;r++)for(let c=0;c<9;c++){
       const cell=cells[r*9+c];if(!cell)continue;
-      const last=st.to&&st.to[0]===r&&st.to[1]===c;
+      const br=isFlipped?8-r:r,bc=isFlipped?8-c:c;
+      const last=st.to&&st.to[0]===br&&st.to[1]===bc;
       cell.style.backgroundColor=last?"rgba(255,245,157,0.75)":(cell.dataset.origBg||"");
-      const pc=st.b[r][c];
+      const pc=st.b[br][bc];
+      const rot=pc?((isFlipped?pc.s===0:pc.s===1)?"rotate(180deg)":"none"):"none";
       if(innerTag){
         if(pc){
           let el=cell.firstElementChild;
@@ -338,15 +359,20 @@
           el.className=innerCls;el.style.cssText=innerCss;
           el.style.fontSize="clamp(13px, 2.1vw, 18px)";
           el.textContent=pc.p;
-          el.style.transform=pc.s===1?"rotate(180deg)":"none";
+          el.style.transform=rot;
         }else{cell.innerHTML="";}
       }else{
         cell.textContent=pc?pc.p:"";
-        cell.style.transform=pc&&pc.s===1?"rotate(180deg)":"none";
+        cell.style.transform=rot;
       }
     }
-    gHandEl.textContent="△後手 持駒: "+fmtH(st.h[1]);
-    sHandEl.textContent="▲先手 持駒: "+fmtH(st.h[0]);
+    if(isFlipped){
+      gHandEl.textContent="▲先手 持駒: "+fmtH(st.h[0]);
+      sHandEl.textContent="△後手 持駒: "+fmtH(st.h[1]);
+    }else{
+      gHandEl.textContent="△後手 持駒: "+fmtH(st.h[1]);
+      sHandEl.textContent="▲先手 持駒: "+fmtH(st.h[0]);
+    }
     stepEl.textContent=idx+" / "+(states.length-1)+" 手";
   }
 
@@ -378,6 +404,7 @@
   $("dojoCopyLoadedKif").onclick=()=>{if(rawKif)copyTxt(rawKif).then(()=>setSt("表示中の棋譜をコピーしました",false));};
 
   cloneMainBoard();
+  setupFlipButton();
   draw();
   setupCollapsibleConfig();
   setupMonthNav();
