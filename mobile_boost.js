@@ -11,16 +11,28 @@
     "}\n";
   (document.head || document.documentElement).appendChild(st);
 
-  // 2. スマホカメラの解像度をAI認識に最適なサイズへ自動調整（処理速度を4〜9倍に高速化）
+  // 2. 画像データの読み取り計算を高速化（GPU→CPU転送の待ち時間をカット）
+  if (window.HTMLCanvasElement) {
+    const origGetContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function(type, attrs) {
+      if (type === "2d") {
+        const opt = Object.assign({}, attrs || {}, { willReadFrequently: true });
+        return origGetContext.call(this, type, opt);
+      }
+      return origGetContext.call(this, type, attrs);
+    };
+  }
+
+  // 3. スマホカメラの解像度を軽量サイズ（640x480）にして1回あたりの計算量を削減
   if (isMobile && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
     const origGUM = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
     navigator.mediaDevices.getUserMedia = function(constraints) {
       if (constraints && constraints.video) {
         const cloned = Object.assign({}, constraints);
         const v = constraints.video === true ? {} : Object.assign({}, constraints.video);
-        if (!v.width) v.width = { ideal: 960, max: 1280 };
-        if (!v.height) v.height = { ideal: 540, max: 720 };
-        if (!v.frameRate) v.frameRate = { ideal: 24, max: 30 };
+        v.width = { ideal: 640, max: 800 };
+        v.height = { ideal: 480, max: 600 };
+        v.frameRate = { ideal: 20, max: 30 };
         cloned.video = v;
         return origGUM(cloned).catch(function() {
           return origGUM(constraints);
@@ -30,7 +42,7 @@
     };
   }
 
-  // 3. 対局中の画面消灯・スリープ防止（Wake Lock）
+  // 4. 対局中の画面消灯・スリープ防止（Wake Lock）
   let wakeLock = null;
   let badge = null;
 
