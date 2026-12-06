@@ -1493,13 +1493,13 @@
           if (requireStrictEvidence) {
             if (anyOwnPieceVacated) continue;
             if (prevProbs && prevProbs[dstR][dstC].probs.empty < 0.45) continue;
-            if (destPa.empty > 0.40 || (!ignorePixelGate && rawDiffs[dstIdx] < 4.5)) continue;
+            if (destPa.empty > 0.40 || (!ignorePixelGate && rawDiffs[dstIdx] < 2.8)) continue;
             const pieceProb = destPa[m.piece] || 0;
             if (pieceProb < 0.20 && probsAfter[dstR][dstC].bestCls !== m.piece) continue;
           }
           const ev = evaluateCandidateBoard(nextBoard, [dstIdx], probsAfter, llStay, rawDiffs, medDiff);
           ev.score += (destPa[m.piece] || 0) * 1.4;
-          if (requireStrictEvidence && (ev.llGain < 0.95 || ev.score < 1.35)) continue;
+          if (requireStrictEvidence && (ev.llGain < 0.65 || ev.score < 0.95)) continue;
           scored.push({ move: m, ...ev });
         } else {
           const srcR = m.from[1] - 1, srcC = 9 - m.from[0];
@@ -1513,6 +1513,8 @@
             if (isCapture && !ignorePixelGate && rawDiffs[dstIdx] < 4.0 && (destPa[m.piece] || 0) < 0.20) continue;
           }
           const ev = evaluateCandidateBoard(nextBoard, [srcIdx, dstIdx], probsAfter, llStay, rawDiffs, medDiff);
+      ev.score += (srcPa.empty - 0.5) * 0.9;
+      if (m.piece === "silver" && srcPa.empty > 0.55 && (destPa.gold || 0) > 0.25) { ev.score += Math.min(0.45, (destPa.gold || 0) * 0.55); }
           if (requireStrictEvidence && (ev.llGain < 0.85 || ev.score < 1.20)) continue;
           scored.push({ move: m, ...ev });
         }
