@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<script src="mobile_boost.js?v=2"></script>
+<script src="mobile_boost.js?v=3"></script>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>将棋AI 自動棋譜レコーダー</title>
@@ -318,7 +318,7 @@
 
     const SAMPLE_INTERVAL_MS = 50;
     const CALIB_STEPS = 7;
-    const REQUIRED_STABLE_STEPS = (/iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ? 1 : 2);
+    const REQUIRED_STABLE_STEPS = 2;
 
     let session = null;
     let classes = [];
@@ -1560,7 +1560,7 @@
           const moves2 = generateLegalMovesForTurn(b1, h1, nextTurn);
           for (const m2 of moves2) {
             const d2Idx = (m2.to[1] - 1) * 9 + (9 - m2.to[0]);
-            if (!ignorePixelGate && rawDiffs[d2Idx] < 1.7) continue;
+            if (!ignorePixelGate && rawDiffs[d2Idx] < 2.8) continue;
             const b2 = applyMoveOnTempBoard(b1, m2, nextTurn);
             const changedSet = new Set([
               ...(m1.type === "move" ? [(m1.from[1] - 1) * 9 + (9 - m1.from[0])] : []),
@@ -1569,7 +1569,7 @@
               d2Idx
             ]);
             const ev2 = evaluateCandidateBoard(b2, Array.from(changedSet), probsAfter, llStay, rawDiffs, medDiff);
-            if (ev2.llGain > 1.35 && ev2.score > bestPairScore) {
+            if (ev2.llGain > 2.0 && ev2.score > bestPairScore) {
               bestPairScore = ev2.score;
               bestPairGain = ev2.llGain;
               bestPair = [m1, m2];
@@ -1577,7 +1577,7 @@
           }
         }
 
-        if (bestPair && bestPairScore > 1.75) {
+        if (bestPair && bestPairScore > 2.4) {
           historyStack.push({
             gameState: JSON.parse(JSON.stringify(gameState)),
             prevWarpedRgba: new Uint8ClampedArray(prevWarpedRgba),
