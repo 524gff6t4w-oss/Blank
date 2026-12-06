@@ -188,7 +188,7 @@
       b.type="button";b.textContent="盤面で並べる";
       b.style.cssText="padding:6px 10px;border:none;border-radius:6px;background:#d89e3a;color:#111827;font-weight:bold;font-size:0.8rem;cursor:pointer;white-space:nowrap;";
       b.onclick=()=>{rawKif=g.kif||"";states=parseKif(rawKif);idx=0;titleEl.textContent="▲"+g.sente+" vs △"+g.gote+"（"+g.createdAt+"）";draw();};
-      c.appendChild(b);listEl.appendChild(c);
+      const delBtn=document.createElement("button");delBtn.type="button";delBtn.textContent="🗑️ 削除";delBtn.style.cssText="padding:6px 10px;margin-left:8px;border:none;border-radius:6px;background:#991b1b;color:#fff;font-size:0.8rem;font-weight:bold;cursor:pointer;";delBtn.onclick=async()=>{if(!confirm("この棋譜を道場から削除しますか？"))return;const u=(urlIn.value||"").trim(),d=(idIn.value||"").trim();delBtn.disabled=true;delBtn.textContent="削除中...";try{if(u){await fetch(u,{method:"POST",body:JSON.stringify({action:"delete",dojoId:d,id:g.id||g.row||"",createdAt:g.createdAt||g.date||g.timestamp||"",title:g.title||"",sente:g.sente||"",gote:g.gote||"",kif:g.kif||""})});}c.remove();if(typeof loadGames==="function")loadGames(true);}catch(e){alert("削除エラー: "+e.message);delBtn.disabled=false;delBtn.textContent="🗑️ 削除";}};c.appendChild(b);c.appendChild(delBtn);listEl.appendChild(c);
     });
   }
 
