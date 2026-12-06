@@ -1493,12 +1493,12 @@
           if (requireStrictEvidence) {
             if (anyOwnPieceVacated) continue;
             if (prevProbs && prevProbs[dstR][dstC].probs.empty < 0.45) continue;
-            if (destPa.empty > 0.40 || (!ignorePixelGate && rawDiffs[dstIdx] < 2.8)) continue;
+            if (destPa.empty > 0.25 || (!ignorePixelGate && rawDiffs[dstIdx] < 3.2)) continue;
             const pieceProb = destPa[m.piece] || 0;
-            if (pieceProb < 0.20 && probsAfter[dstR][dstC].bestCls !== m.piece) continue;
+            if (probsAfter[dstR][dstC].bestCls !== m.piece && pieceProb < 0.45) continue;
           }
           const ev = evaluateCandidateBoard(nextBoard, [dstIdx], probsAfter, llStay, rawDiffs, medDiff);
-          ev.score += (destPa[m.piece] || 0) * 1.4;
+          ev.score += (destPa[m.piece] || 0) * 2.2;
           if (requireStrictEvidence && (ev.llGain < 0.65 || ev.score < 0.95)) continue;
           scored.push({ move: m, ...ev });
         } else {
@@ -2689,8 +2689,8 @@
     </div>
   </div>
   <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px;">
-    <button type="button" id="dojoSaveConfigBtn" style="padding:8px 14px;border:none;border-radius:8px;background:#3b82f6;color:#fff;font-weight:bold;cursor:pointer;">💾 設定を保存</button>
-    <button type="button" id="dojoPostKifBtn" style="padding:8px 14px;border:none;border-radius:8px;background:#10b981;color:#fff;font-weight:bold;cursor:pointer;">📤 今の棋譜を道場に投稿</button>
+    <button type="button" id="dojoSaveConfigBtn" style="padding:8px 14px;border:none;border-radius:8px;background:#3b82f6;color:#fff;font-weight:bold;cursor:pointer;">⚙️ 道場設定を保存</button>
+    <button type="button" id="dojoPostKifBtn" style="padding:8px 14px;border:none;border-radius:8px;background:#10b981;color:#fff;font-weight:bold;cursor:pointer;">📤 いまの棋譜を道場に投稿する</button>
     <button type="button" id="dojoRefreshBtn" style="padding:8px 14px;border:none;border-radius:8px;background:#6366f1;color:#fff;font-weight:bold;cursor:pointer;">🔄 一覧を更新</button>
     <button type="button" id="dojoCopyInviteBtn" style="padding:8px 14px;border:1px solid #475569;border-radius:8px;background:#0f172a;color:#e2e8f0;font-weight:bold;cursor:pointer;">🔗 仲間用の招待URLをコピー</button>
   </div>
