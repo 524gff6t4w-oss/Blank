@@ -1483,18 +1483,44 @@
         }
       }
 
-      for (const m of legalMoves) {
+      const vacatedOwnSquares = new Set();
+    for (let vr = 0; vr < 9; vr++) {
+      for (let vc = 0; vc < 9; vc++) {
+        const vcell = gameState.board[vr][vc];
+        if (!vcell || vcell.owner !== gameState.turn) continue;
+        const vidx = vr * 9 + vc;
+        const vAfter = probsAfter[vr][vc].probs;
+        const vPrev = prevProbs ? prevProbs[vr][vc].probs : null;
+        const prevOwnProb = vPrev ? (vPrev[vcell.piece] || 0) : 0.6;
+        const afterOwnProb = vAfter[vcell.piece] || 0;
+        const pixMoved = ignorePixelGate || (rawDiffs && rawDiffs[vidx] >= 2.1);
+        if (pixMoved && (vAfter.empty >= 0.26 || (prevOwnProb - afterOwnProb >= 0.24 && afterOwnProb < 0.36))) {
+          vacatedOwnSquares.add(vidx);
+          anyOwnPieceVacated = true;
+        }
+      }
+    }
+    for (const m of legalMoves) {
         const nextBoard = applyMoveOnTempBoard(gameState.board, m, gameState.turn);
         const dstR = m.to[1] - 1, dstC = 9 - m.to[0];
         const dstIdx = dstR * 9 + dstC;
         const destPa = probsAfter[dstR][dstC].probs;
 
         if (m.type === "drop") {
+          if (anyOwnPieceVacated || vacatedOwnSquares.size > 0) continue;
           if (requireStrictEvidence) {
-            if (anyOwnPieceVacated) continue;
-            if (prevProbs && prevProbs[dstR][dstC].probs.empty < 0.45) continue;
-            if (destPa.empty > 0.25 || (!ignorePixelGate && rawDiffs[dstIdx] < 3.2)) continue;
+            if (prevProbs && prevProbs[dstR][dstC].probs.empty < 0.48) continue;
+            if (destPa.empty > 0.24 || (!ignorePixelGate && rawDiffs[dstIdx] < 3.2)) continue;
           }
+          const hasMatchingSlideSource = legalMoves.some(sm => {
+            if (sm.type === "drop" || sm.to[0] !== m.to[0] || sm.to[1] !== m.to[1]) return false;
+            const sr = sm.from[1] - 1, sc = 9 - sm.from[0];
+            const sidx = sr * 9 + sc;
+            const sp = probsAfter[sr][sc].probs;
+            return vacatedOwnSquares.has(sidx) || (sp.empty >= 0.24 && (ignorePixelGate || rawDiffs[sidx] >= 2.0));
+          });
+          if (hasMatchingSlideSource) continue;
+
           const handList = gameState.hands[gameState.turn] || [];
           const handSet = new Set(handList);
           if (!handSet.has(m.piece)) continue;
@@ -1533,15 +1559,15 @@
           for (const hp of handSet) adjSum += adj[hp];
           const normHandProb = adjSum > 0 ? (adj[m.piece] / adjSum) : 0;
           const rawPieceProb = destPa[m.piece] || 0;
-          const confirmedEmptyToOccupied = (!anyOwnPieceVacated) && prevProbs && prevProbs[dstR][dstC].probs.empty >= 0.50 && destPa.empty < 0.22;
+          const confirmedEmptyToOccupied = (!anyOwnPieceVacated) && prevProbs && prevProbs[dstR][dstC].probs.empty >= 0.52 && destPa.empty < 0.22;
 
           if (!confirmedEmptyToOccupied && probsAfter[dstR][dstC].bestCls !== m.piece && rawPieceProb < 0.40 && normHandProb < 0.32) continue;
           if (handSet.size > 1 && normHandProb < 0.14) continue;
 
           const ev = evaluateCandidateBoard(nextBoard, [dstIdx], probsAfter, llStay, rawDiffs, medDiff);
-          ev.score += normHandProb * 1.45 + rawPieceProb * 1.15;
-          if (confirmedEmptyToOccupied) ev.score += 0.35;
-          if (requireStrictEvidence && (ev.llGain < 0.55 || ev.score < 0.90)) continue;
+          ev.score += normHandProb * 1.15 + rawPieceProb * 1.05;
+          if (confirmedEmptyToOccupied) ev.score += 0.25;
+          if (requireStrictEvidence && (ev.llGain < 0.60 || ev.score < 0.95)) continue;
           scored.push({ move: m, ...ev });
         } else {
           const srcR = m.from[1] - 1, srcC = 9 - m.from[0];
@@ -1549,16 +1575,18 @@
           const srcPa = probsAfter[srcR][srcC].probs;
           const isCapture = gameState.board[dstR][dstC] !== null;
           const srcStillPresent = srcPa[m.piece] || 0;
+          const isVacated = vacatedOwnSquares.has(srcIdx);
           if (requireStrictEvidence) {
-            if (srcPa.empty < 0.52 || (!ignorePixelGate && rawDiffs[srcIdx] < 3.4)) continue;
-            if (srcStillPresent > 0.28) continue;
-            if (destPa.empty > 0.50 || (!ignorePixelGate && rawDiffs[dstIdx] < 3.2)) continue;
-            if (isCapture && !ignorePixelGate && rawDiffs[dstIdx] < 4.0 && (destPa[m.piece] || 0) < 0.25) continue;
+            if (!isVacated && (srcPa.empty < 0.28 || (!ignorePixelGate && rawDiffs[srcIdx] < 2.2))) continue;
+            if (srcStillPresent > 0.38) continue;
+            if (destPa.empty > 0.50 || (!ignorePixelGate && rawDiffs[dstIdx] < 3.0)) continue;
+            if (isCapture && !ignorePixelGate && rawDiffs[dstIdx] < 3.8 && (destPa[m.piece] || 0) < 0.22) continue;
           }
           const ev = evaluateCandidateBoard(nextBoard, [srcIdx, dstIdx], probsAfter, llStay, rawDiffs, medDiff);
-          ev.score += (srcPa.empty - 0.55) * 1.1 - srcStillPresent * 1.2;
-          if (m.piece === "silver" && srcPa.empty > 0.55 && (destPa.gold || 0) > 0.25) ev.score += 0.15;
-          if (requireStrictEvidence && (ev.llGain < 0.85 || ev.score < 1.20)) continue;
+          ev.score += (srcPa.empty - 0.32) * 1.15 - srcStillPresent * 1.1;
+          if (isVacated) ev.score += 0.45;
+          if (m.piece === "silver" && srcPa.empty > 0.35 && (destPa.gold || 0) > 0.25) ev.score += 0.15;
+          if (requireStrictEvidence && (ev.llGain < 0.80 || ev.score < 1.10)) continue;
           scored.push({ move: m, ...ev });
         }
       }
@@ -2759,7 +2787,7 @@
     </div>
   </div>
 </section>
-<script src="./dojo.js?v=18">
+<script src="./dojo.js?v=19">
 window.getLastDropQuickOptions = function() {
   try {
     if (typeof historyStack === "undefined" || !historyStack.length) return null;
