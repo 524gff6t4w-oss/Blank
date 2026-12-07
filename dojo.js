@@ -425,4 +425,130 @@
   }
   const startTab=(location.hash==="#dojo"||(qp.get("dojo")&&qp.get("gas")))?"dojo":"record";
   switchTab(startTab,false);
+
+  let smartUiSimpleMode = true;
+
+  function initSmartGameUI() {
+    const style = document.createElement("style");
+    style.textContent = "#phaseBadge, .phase-badge { display: none !important; }";
+    document.head.appendChild(style);
+
+    const pb = document.getElementById("phaseBadge");
+    if (pb) pb.style.setProperty("display", "none", "important");
+
+    const turnInfo = document.getElementById("turnInfo");
+    if (turnInfo && !document.getElementById("smartPhaseBar")) {
+      const bar = document.createElement("div");
+      bar.id = "smartPhaseBar";
+      bar.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;margin:6px 0;padding:6px 10px;border-radius:8px;background:#0f172a;border:1px solid #334155;font-size:0.78rem;color:#e2e8f0;";
+
+      const statusTxt = document.createElement("span");
+      statusTxt.id = "smartPhaseText";
+      statusTxt.style.cssText = "font-weight:bold;color:#38bdf8;";
+      statusTxt.textContent = "🟢 対局前";
+
+      const toggleBtn = document.createElement("button");
+      toggleBtn.type = "button";
+      toggleBtn.id = "smartUiToggleBtn";
+      toggleBtn.textContent = "すっきり表示: ON";
+      toggleBtn.style.cssText = "padding:3px 8px;border:1px solid #475569;border-radius:6px;background:#1e293b;color:#cbd5e1;font-size:0.72rem;cursor:pointer;white-space:nowrap;";
+      toggleBtn.onclick = () => {
+        smartUiSimpleMode = !smartUiSimpleMode;
+        toggleBtn.textContent = smartUiSimpleMode ? "すっきり表示: ON" : "すっきり表示: OFF";
+        toggleBtn.style.borderColor = smartUiSimpleMode ? "#38bdf8" : "#475569";
+        applySmartUiVisibility();
+      };
+
+      bar.appendChild(statusTxt);
+      bar.appendChild(toggleBtn);
+      turnInfo.parentNode.insertBefore(bar, turnInfo);
+    }
+
+    setInterval(applySmartUiVisibility, 350);
+    applySmartUiVisibility();
+  }
+
+  function setBtnVisible(id, show) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (!el.dataset.origDisplay) {
+      const cs = window.getComputedStyle(el).display;
+      el.dataset.origDisplay = (cs && cs !== "none") ? cs : "inline-block";
+    }
+    el.style.display = show ? el.dataset.origDisplay : "none";
+  }
+
+  function applySmartUiVisibility() {
+    const pb = document.getElementById("phaseBadge");
+    if (pb) pb.style.setProperty("display", "none", "important");
+
+    const ids = ["btnInitManual", "btnStepManual", "btnUndo", "btnVerifyBoard", "btnEndGame", "btnOpenReview", "btnCopyKif", "btnDownloadKif"];
+    const statusTxt = document.getElementById("smartPhaseText");
+
+    if (!smartUiSimpleMode) {
+      ids.forEach(id => setBtnVisible(id, true));
+      if (statusTxt) statusTxt.textContent = "⚙️ 全ボタン表示中";
+      return;
+    }
+
+    const endBtn = document.getElementById("btnEndGame");
+    const raw = typeof getKif === "function" ? getKif() : "";
+    const moveRe = /^\s*\d+[\s.．:：]+(?:[▲△☗☖]|[１-９1-9]|同)/;
+    const moveCount = String(raw || "").split(/\r?\n/).filter(l => moveRe.test(l)).length;
+    const isPlaying = endBtn && !endBtn.disabled;
+    const isFinished = (!isPlaying) && moveCount > 0;
+
+    if (isPlaying) {
+      setBtnVisible("btnInitManual", false);
+      setBtnVisible("btnStepManual", true);
+      setBtnVisible("btnUndo", true);
+      setBtnVisible("btnVerifyBoard", true);
+      setBtnVisible("btnEndGame", true);
+      setBtnVisible("btnOpenReview", false);
+      setBtnVisible("btnCopyKif", false);
+      setBtnVisible("btnDownloadKif", false);
+
+      const senpou = (typeof detectSenpou === "function" && moveCount >= 3) ? " ｜ ⚔️ " + detectSenpou(raw) : "";
+      if (statusTxt) {
+        statusTxt.style.color = "#4ade80";
+        statusTxt.textContent = "🔥 対局中（" + moveCount + "手目" + senpou + "）";
+      }
+    } else if (isFinished) {
+      setBtnVisible("btnInitManual", true);
+      setBtnVisible("btnStepManual", false);
+      setBtnVisible("btnUndo", false);
+      setBtnVisible("btnVerifyBoard", false);
+      setBtnVisible("btnEndGame", false);
+      setBtnVisible("btnOpenReview", true);
+      setBtnVisible("btnCopyKif", true);
+      setBtnVisible("btnDownloadKif", true);
+
+      const senpou = typeof detectSenpou === "function" ? " ｜ ⚔️ " + detectSenpou(raw) : "";
+      if (statusTxt) {
+        statusTxt.style.color = "#fbbf24";
+        statusTxt.textContent = "🏁 終局（全" + moveCount + "手" + senpou + "）";
+      }
+    } else {
+      setBtnVisible("btnInitManual", true);
+      setBtnVisible("btnStepManual", false);
+      setBtnVisible("btnUndo", false);
+      setBtnVisible("btnVerifyBoard", false);
+      setBtnVisible("btnEndGame", false);
+      setBtnVisible("btnOpenReview", false);
+      setBtnVisible("btnCopyKif", false);
+      setBtnVisible("btnDownloadKif", false);
+
+      if (statusTxt) {
+        statusTxt.style.color = "#38bdf8";
+        statusTxt.textContent = "🟢 対局前：盤面を映して「開始局面にセット」";
+      }
+    }
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initSmartGameUI);
+  } else {
+    initSmartGameUI();
+  }
+  
 })();
