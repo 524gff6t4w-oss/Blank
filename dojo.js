@@ -595,3 +595,34 @@
   }
   setInterval(updateDropQuickFixBar, 400);
 })();
+
+
+;(function() {
+  function toggleCamDebugBox(hide) {
+    const ids = ["turnInfo", "motionInfo", "threshInfo"];
+    ids.forEach(id => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.style.display = hide ? "none" : "";
+      const p = el.parentElement;
+      if (p && p.id !== "smartPhaseBar" && p.tagName === "DIV") {
+        const txt = (p.textContent || "").trim();
+        if (/手番|マス変化|突出1位|1位:/.test(txt) && txt.length < 180) {
+          p.style.display = hide ? "none" : "";
+        }
+      }
+    });
+    document.querySelectorAll("div, p, span").forEach(el => {
+      if (el.closest("#smartPhaseBar") || el.closest("#dojoSection")) return;
+      if (el.children.length > 4) return;
+      const t = (el.textContent || "").trim();
+      if (/^(手番\s*[:：]|マス変化|突出1位\s*[:：]|1位\s*[:：])/.test(t) && t.length < 120) {
+        el.style.display = hide ? "none" : "";
+      }
+    });
+  }
+  setInterval(() => {
+    const simple = (typeof smartUiSimpleMode === "undefined") ? true : !!smartUiSimpleMode;
+    toggleCamDebugBox(simple);
+  }, 350);
+})();
