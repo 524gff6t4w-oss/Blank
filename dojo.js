@@ -552,3 +552,46 @@
   }
   
 })();
+
+
+;(function() {
+  function updateDropQuickFixBar() {
+    const anchor = document.getElementById("smartPhaseBar") || document.getElementById("turnInfo");
+    if (!anchor) return;
+    let bar = document.getElementById("dropQuickFixBar");
+    const info = typeof window.getLastDropQuickOptions === "function" ? window.getLastDropQuickOptions() : null;
+    if (!info || !info.alts || !info.alts.length) {
+      if (bar) bar.style.display = "none";
+      return;
+    }
+    if (!bar) {
+      bar = document.createElement("div");
+      bar.id = "dropQuickFixBar";
+      bar.style.cssText = "display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:4px 0;padding:6px 10px;border-radius:8px;background:#1e1b4b;border:1px solid #6366f1;font-size:0.78rem;color:#e0e7ff;";
+      anchor.parentNode.insertBefore(bar, anchor.nextSibling);
+    }
+    const sig = info.alts.map(a => a.label).join("|");
+    if (bar.dataset.sig === sig && bar.style.display === "flex") return;
+    bar.dataset.sig = sig;
+    bar.innerHTML = "";
+    const lbl = document.createElement("span");
+    lbl.style.cssText = "font-weight:bold;color:#a5b4fc;";
+    lbl.textContent = "⚡ 駒打ち誤認なら1タップ修正:";
+    bar.appendChild(lbl);
+    info.alts.forEach(a => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = a.label;
+      b.style.cssText = "padding:4px 9px;border:none;border-radius:6px;background:#4f46e5;color:#fff;font-size:0.76rem;font-weight:bold;cursor:pointer;";
+      b.onclick = () => {
+        if (typeof window.replaceLastDropPiece === "function") {
+          window.replaceLastDropPiece(a.piece);
+          bar.style.display = "none";
+        }
+      };
+      bar.appendChild(b);
+    });
+    bar.style.display = "flex";
+  }
+  setInterval(updateDropQuickFixBar, 400);
+})();
