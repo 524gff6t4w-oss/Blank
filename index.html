@@ -1509,7 +1509,7 @@
         if (m.type === "drop") {
           if (anyOwnPieceVacated || vacatedOwnSquares.size > 0) continue;
           if (requireStrictEvidence) {
-            if (prevProbs && prevProbs[dstR][dstC].probs.empty < 0.48) continue;
+            if (prevProbs && prevProbs[dstR][dstC].probs.empty < 0.50) continue;
             if (destPa.empty > 0.24 || (!ignorePixelGate && rawDiffs[dstIdx] < 3.2)) continue;
           }
           const hasMatchingSlideSource = legalMoves.some(sm => {
@@ -1517,7 +1517,7 @@
             const sr = sm.from[1] - 1, sc = 9 - sm.from[0];
             const sidx = sr * 9 + sc;
             const sp = probsAfter[sr][sc].probs;
-            return vacatedOwnSquares.has(sidx) || (sp.empty >= 0.24 && (ignorePixelGate || rawDiffs[sidx] >= 2.0));
+            return vacatedOwnSquares.has(sidx) || (sp.empty >= 0.22 && (ignorePixelGate || rawDiffs[sidx] >= 1.9));
           });
           if (hasMatchingSlideSource) continue;
 
@@ -1544,12 +1544,6 @@
             if (handSet.has("pawn")) adj.pawn += destPa.knight * 0.45;
             if (handSet.has("lance")) adj.lance += destPa.knight * 0.35;
           }
-          if (!handSet.has("rook") && (destPa.rook || 0) > 0 && handSet.has("bishop")) {
-            adj.bishop += destPa.rook * 0.55;
-          }
-          if (!handSet.has("bishop") && (destPa.bishop || 0) > 0 && handSet.has("rook")) {
-            adj.rook += destPa.bishop * 0.55;
-          }
           const proMap = { pro_pawn: "pawn", pro_lance: "lance", pro_knight: "knight", pro_silver: "silver", horse: "bishop", dragon: "rook" };
           for (const [pk, baseK] of Object.entries(proMap)) {
             if ((destPa[pk] || 0) > 0 && handSet.has(baseK)) adj[baseK] += destPa[pk] * 0.70;
@@ -1561,32 +1555,44 @@
           const rawPieceProb = destPa[m.piece] || 0;
           const confirmedEmptyToOccupied = (!anyOwnPieceVacated) && prevProbs && prevProbs[dstR][dstC].probs.empty >= 0.52 && destPa.empty < 0.22;
 
-          if (!confirmedEmptyToOccupied && probsAfter[dstR][dstC].bestCls !== m.piece && rawPieceProb < 0.40 && normHandProb < 0.32) continue;
+          if (!confirmedEmptyToOccupied && probsAfter[dstR][dstC].bestCls !== m.piece && rawPieceProb < 0.38 && normHandProb < 0.30) continue;
           if (handSet.size > 1 && normHandProb < 0.14) continue;
 
           const ev = evaluateCandidateBoard(nextBoard, [dstIdx], probsAfter, llStay, rawDiffs, medDiff);
           ev.score += normHandProb * 1.15 + rawPieceProb * 1.05;
           if (confirmedEmptyToOccupied) ev.score += 0.25;
-          if (requireStrictEvidence && (ev.llGain < 0.60 || ev.score < 0.95)) continue;
+          if (requireStrictEvidence && (ev.llGain < 0.58 || ev.score < 0.92)) continue;
           scored.push({ move: m, ...ev });
         } else {
           const srcR = m.from[1] - 1, srcC = 9 - m.from[0];
           const srcIdx = srcR * 9 + srcC;
           const srcPa = probsAfter[srcR][srcC].probs;
-          const isCapture = gameState.board[dstR][dstC] !== null;
+          const srcPrev = prevProbs ? prevProbs[srcR][srcC].probs : null;
+          const dstPrev = prevProbs ? prevProbs[dstR][dstC].probs : null;
+          const targetCell = gameState.board[dstR][dstC];
+          const isCapture = targetCell !== null;
           const srcStillPresent = srcPa[m.piece] || 0;
-          const isVacated = vacatedOwnSquares.has(srcIdx);
+          const srcDrop = srcPrev ? Math.max(0, (srcPrev[m.piece] || 0) - srcStillPresent) : 0;
+          const isVacated = vacatedOwnSquares.has(srcIdx) || (srcDrop >= 0.24 && srcStillPresent < 0.34);
+
+          const landedPiece = m.promote ? ({ pawn: "pro_pawn", lance: "pro_lance", knight: "pro_knight", silver: "pro_silver", bishop: "horse", rook: "dragon" }[m.piece] || m.piece) : m.piece;
+          const dstLandedProb = destPa[landedPiece] || 0;
+          const prevOppProb = (isCapture && dstPrev) ? (dstPrev[targetCell.piece] || 0) : 0;
+          const afterOppProb = isCapture ? (destPa[targetCell.piece] || 0) : 0;
+          const oppReplaced = isCapture && ((prevOppProb - afterOppProb >= 0.20) || dstLandedProb >= 0.22 || (!ignorePixelGate && rawDiffs[dstIdx] >= 3.2));
+
           if (requireStrictEvidence) {
-            if (!isVacated && (srcPa.empty < 0.28 || (!ignorePixelGate && rawDiffs[srcIdx] < 2.2))) continue;
-            if (srcStillPresent > 0.38) continue;
-            if (destPa.empty > 0.50 || (!ignorePixelGate && rawDiffs[dstIdx] < 3.0)) continue;
-            if (isCapture && !ignorePixelGate && rawDiffs[dstIdx] < 3.8 && (destPa[m.piece] || 0) < 0.22) continue;
+            if (!isVacated && (srcPa.empty < 0.24 || (!ignorePixelGate && rawDiffs[srcIdx] < 2.0))) continue;
+            if (srcStillPresent > 0.36) continue;
+            if (destPa.empty > 0.52) continue;
+            if (!isCapture && !ignorePixelGate && rawDiffs[dstIdx] < 2.6) continue;
+            if (isCapture && !oppReplaced && dstLandedProb < 0.18) continue;
           }
           const ev = evaluateCandidateBoard(nextBoard, [srcIdx, dstIdx], probsAfter, llStay, rawDiffs, medDiff);
-          ev.score += (srcPa.empty - 0.32) * 1.15 - srcStillPresent * 1.1;
+          ev.score += (srcPa.empty - 0.28) * 1.1 + srcDrop * 0.85 - srcStillPresent * 1.1;
           if (isVacated) ev.score += 0.45;
-          if (m.piece === "silver" && srcPa.empty > 0.35 && (destPa.gold || 0) > 0.25) ev.score += 0.15;
-          if (requireStrictEvidence && (ev.llGain < 0.80 || ev.score < 1.10)) continue;
+          if (isCapture && oppReplaced) ev.score += 0.55 + dstLandedProb * 0.9;
+          if (requireStrictEvidence && (ev.llGain < 0.72 || ev.score < 1.00)) continue;
           scored.push({ move: m, ...ev });
         }
       }
@@ -1600,7 +1606,8 @@
           prevProbs,
           settledGray: settledGray ? new Float32Array(settledGray) : null
         });
-        const moveJp = applyMoveToState(best.move, warpedRgba, probsAfter);
+        window._lastCommittedAt = performance.now();
+          const moveJp = applyMoveToState(best.move, warpedRgba, probsAfter);
         settledGray = extractNormalizedGray180(warpedRgba);
         prevGray = new Float32Array(settledGray);
         renderGameUI();
@@ -1614,7 +1621,7 @@
           .filter(m => ignorePixelGate || rawDiffs[(m.to[1] - 1) * 9 + (9 - m.to[0])] >= 3.2)
           .slice(0, 28);
 
-        let bestPair = null;
+        let bestPair = null; /* single-move strict mode */
         let bestPairScore = -Infinity;
         let bestPairGain = 0;
 
@@ -1782,7 +1789,7 @@
             return false;
           }).slice(0, 32);
 
-          let bestPair = null;
+          let bestPair = null; /* single-move strict mode */
           let best2LL = llCur + 2.0;
           let best2Mis = curMismatches.length;
 
@@ -1812,7 +1819,7 @@
             }
           }
 
-          if (bestPair) {
+          if (false && bestPair) {
             historyStack.pop();
             historyStack.pop();
             gameState = JSON.parse(JSON.stringify(snap2.gameState));
@@ -2078,6 +2085,7 @@
 
       autoTimer = setInterval(() => {
         if (!isAutoRecording) return;
+  if (window._lastCommittedAt && (performance.now() - window._lastCommittedAt) < 650) { prevGray.set(sampleShadowFreeFrame180().feat); return; }
         const { feat: curGray, skinCount } = sampleShadowFreeFrame180();
         const frameMotion = meanAbsDiff(curGray, prevGray);
         const { top1Excess, top2Excess, top3Excess, top8Excess } = analyzeCellExcess(curGray, settledGray);
@@ -2111,7 +2119,7 @@
         // 肌色(腕・手)が見えている間は無制限に待機。肌色が0で8マス以上変化(長袖等)の場合は最大0.5秒で自動解除
         const hasSkin = skinExcess > 35;
         const hasWideCover = (top8Excess > sleeveThresh) && (occlusionHoldCount < 10);
-        const isArmOrHandPresent = false;
+        const isArmOrHandPresent = (typeof skinCount !== "undefined" && skinCount > 38) || (typeof top8Excess !== "undefined" && top8Excess > 6.5);
 
         const spike1 = Math.max(0, top1Excess - top3Excess);
         const spike2 = Math.max(0, top2Excess - top3Excess);
@@ -2133,7 +2141,7 @@
               }
             }
             idleStillCount++;
-            if (idleStillCount >= 45 && lastVerifiedSnapshot !== gameState.moveCount) {
+            if (false && idleStillCount >= 999 && lastVerifiedSnapshot !== gameState.moveCount) {
               lastVerifiedSnapshot = gameState.moveCount;
               reconcileBoardWithCamera(false);
             }
