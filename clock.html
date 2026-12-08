@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>将棋 フィッシャー対局時計（QR連携）</title>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif; background: #0f172a; color: #f8fafc; display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; background: #1e293b; border-bottom: 1px solid #334155; flex-wrap: wrap; }
+  .badge { font-size: 0.78rem; font-weight: 700; padding: 4px 10px; border-radius: 999px; background: #334155; color: #cbd5e1; }
+  .badge.ok { background: #065f46; color: #a7f3d0; }
+  .controls { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  select, button.tool { background: #334155; color: #f8fafc; border: 1px solid #475569; border-radius: 8px; padding: 6px 10px; font-size: 0.8rem; font-weight: 700; cursor: pointer; }
+  button.tool.primary { background: #2563eb; border-color: #3b82f6; }
+  button.tool.danger { background: #991b1b; border-color: #dc2626; }
+  #qrPanel { display: flex; align-items: center; justify-content: center; gap: 14px; padding: 10px 14px; background: #1e1b4b; border-bottom: 1px solid #4338ca; transition: all 0.2s; }
+  #qrPanel.connected { padding: 5px 12px; background: #064e3b; border-color: #059669; }
+  #qrPanel.connected #qrImgWrap { display: none; }
+  #qrImg { width: 112px; height: 112px; border-radius: 8px; background: #fff; padding: 4px; display: block; }
+  .qrText { font-size: 0.82rem; line-height: 1.45; }
+  .qrText strong { color: #a5b4fc; font-size: 0.9rem; }
+  #clockArena { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 10px; }
+  @media (orientation: portrait) { #clockArena { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; } }
+  .pad { border: 3px solid #334155; border-radius: 18px; background: #1e293b; color: #94a3b8; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; cursor: pointer; position: relative; transition: transform 0.05s, background 0.12s; }
+  .pad:active { transform: scale(0.985); }
+  .pad.active { background: #1d4ed8; border-color: #60a5fa; color: #ffffff; box-shadow: 0 0 28px rgba(59, 130, 246, 0.45); }
+  .pad.low { background: #b91c1c; border-color: #f87171; color: #ffffff; }
+  .pad.waiting { background: #0f766e; border-color: #2dd4bf; color: #ffffff; }
+  .sideLabel { font-size: 1.15rem; font-weight: 800; letter-spacing: 0.05em; }
+  .timeDisp { font-size: clamp(2.8rem, 8vw, 5.2rem); font-weight: 900; font-variant-numeric: tabular-nums; line-height: 1; }
+  .subInfo { font-size: 0.85rem; opacity: 0.9; font-weight: 700; }
+  .tapHint { font-size: 0.9rem; font-weight: 800; padding: 4px 12px; border-radius: 999px; background: rgba(0,0,0,0.28); }
+</style>
+</head>
+<body>
+<header>
+  <div style="display:flex;align-items:center;gap:8px;">
+    <span style="font-weight:900;font-size:0.95rem;">⏱️ フィッシャー時計</span>
+    <span id="connBadge" class="badge">カメラ接続待ち</span>
+  </div>
+  <div class="controls">
+    <select id="ruleSelect" title="持ち時間ルール">
+      <option value="180,2" selected>超早指し 3分+2秒</option>
+      <option value="300,5">ABEMA風 5分+5秒</option>
+      <option value="60,3">超弾丸 1分+3秒</option>
+      <option value="600,10">10分+10秒</option>
+    </select>
+    <button id="btnPause" class="tool primary" type="button">一時停止</button>
+    <button id="btnReset" class="tool" type="button">リセット</button>
+    <button id="btnFinish" class="tool danger" type="button">終局・棋譜保存</button>
+  </div>
+</header>
+
+<div id="qrPanel">
+  <div id="qrImgWrap"><img id="qrImg" alt="連携QRコード" /></div>
+  <div class="qrText">
+    <strong id="qrTitle">📱 カメラ側iPadの標準カメラでQRを読み取ってください</strong><br />
+    <span id="qrSub">読み取ってSafariを開くと自動で無線接続され、時計タップと同時に盤面を記録します。</span>
+  </div>
+</div>
+
+<main id="clockArena">
+  <button id="padGote" class="pad" type="button">
+    <div class="sideLabel">△ 後手（上手）</div>
+    <div id="timeGote" class="timeDisp">03:00.0</div>
+    <div id="subGote" class="subInfo">加算 +2秒 / 0手</div>
+    <div id="hintGote" class="tapHint">待機中</div>
+  </button>
+  <button id="padSente" class="pad waiting" type="button">
+    <div class="sideLabel">▲ 先手（下手）</div>
+    <div id="timeSente" class="timeDisp">03:00.0</div>
+    <div id="subSente" class="subInfo">加算 +2秒 / 0手</div>
+    <div id="hintSente" class="tapHint">ここをタップして対局開始</div>
+  </button>
+</main>
+
+<script>
+(function() {
+  const roomId = "shogi-" + Math.random().toString(36).slice(2, 8);
+  const camUrl = new URL("index.html?clock=" + encodeURIComponent(roomId), location.href).href;
+  const qrImg = document.getElementById("qrImg");
+  qrImg.src = "https://api.qrserver.com/v1/create-qr-code/?size=220x220&margin=6&data=" + encodeURIComponent(camUrl);
+
+  let peer = null;
+  let activeConn = null;
+  const connBadge = document.getElementById("connBadge");
+  const qrPanel = document.getElementById("qrPanel");
+  const qrTitle = document.getElementById("qrTitle");
+  const qrSub = document.getElementById("qrSub");
+
+  function sendPacket(obj) {
+    if (activeConn && activeConn.open) {
+      try { activeConn.send(obj); } catch (e) {}
+    }
+  }
+
+  function initPeer() {
+    if (typeof Peer === "undefined") return;
+    peer = new Peer(roomId, { debug: 0 });
+    peer.on("connection", (conn) => {
+      activeConn = conn;
+      conn.on("open", () => {
+        connBadge.textContent = "🟢 カメラ端末と連携中";
+        connBadge.className = "badge ok";
+        qrPanel.classList.add("connected");
+        qrTitle.textContent = "🟢 カメラ側iPadと無線接続完了！";
+        qrSub.textContent = "時計をタップした瞬間の盤面が自動で棋譜に記録されます。";
+        sendPacket({ type: "CLOCK_SYNC", initMs, incMs, senteMs, goteMs, moveCount, turn });
+      });
+      conn.on("close", () => {
+        connBadge.textContent = "切断（再読込で再接続）";
+        connBadge.className = "badge";
+        qrPanel.classList.remove("connected");
+      });
+    });
+  }
+  initPeer();
+
+  let audioCtx = null;
+  function beep(freq, dur) {
+    try {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === "suspended") audioCtx.resume();
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = "triangle";
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.18, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + dur);
+    } catch (e) {}
+  }
+
+  let initMs = 180000, incMs = 2000;
+  let senteMs = initMs, goteMs = initMs;
+  let turn = null; // null = 未開始, "sente" | "gote"
+  let paused = false;
+  let gameOver = false;
+  let moveCount = 0;
+  let lastTick = performance.now();
+  let lastBeepSec = -1;
+
+  const padSente = document.getElementById("padSente");
+  const padGote = document.getElementById("padGote");
+  const timeSente = document.getElementById("timeSente");
+  const timeGote = document.getElementById("timeGote");
+  const subSente = document.getElementById("subSente");
+  const subGote = document.getElementById("subGote");
+  const hintSente = document.getElementById("hintSente");
+  const hintGote = document.getElementById("hintGote");
+
+  function fmt(ms) {
+    const clamped = Math.max(0, ms);
+    const totalTenths = Math.floor(clamped / 100);
+    const m = Math.floor(totalTenths / 600);
+    const s = Math.floor((totalTenths % 600) / 10);
+    const t = totalTenths % 10;
+    return String(m).padStart(2, "0") + ":" + String(s).padStart(2, "0") + "." + t;
+  }
+
+  function render() {
+    timeSente.textContent = fmt(senteMs);
+    timeGote.textContent = fmt(goteMs);
+    const incSec = Math.round(incMs / 1000);
+    subSente.textContent = "加算 +" + incSec + "秒 / 合計 " + moveCount + "手";
+    subGote.textContent = "加算 +" + incSec + "秒 / 合計 " + moveCount + "手";
+
+    padSente.className = "pad" + (turn === null && !gameOver ? " waiting" : (turn === "sente" && !paused && !gameOver ? (senteMs < 10000 ? " low" : " active") : ""));
+    padGote.className = "pad" + (turn === "gote" && !paused && !gameOver ? (goteMs < 10000 ? " low" : " active") : "");
+
+    if (gameOver) {
+      hintSente.textContent = senteMs <= 0 ? "時間切れ" : "終局";
+      hintGote.textContent = goteMs <= 0 ? "時間切れ" : "終局";
+    } else if (turn === null) {
+      hintSente.textContent = "先手が指したらここをタップ";
+      hintGote.textContent = "開始待ち";
+    } else if (paused) {
+      hintSente.textContent = "一時停止中";
+      hintGote.textContent = "一時停止中";
+    } else {
+      hintSente.textContent = turn === "sente" ? "指したらタップ！" : "相手番";
+      hintGote.textContent = turn === "gote" ? "指したらタップ！" : "相手番";
+    }
+  }
+
+  function handleTap(side) {
+    if (gameOver || paused) return;
+    if (turn === null) {
+      if (side !== "sente") return;
+      moveCount = 1;
+      senteMs += incMs;
+      turn = "gote";
+      lastTick = performance.now();
+      lastBeepSec = -1;
+      beep(880, 0.06);
+      sendPacket({ type: "CLOCK_TAP", movedSide: "sente", nextTurn: "gote", moveNumber: moveCount, senteMs, goteMs, ts: Date.now() });
+      render();
+      return;
+    }
+    if (turn !== side) return;
+    moveCount += 1;
+    if (side === "sente") {
+      senteMs += incMs;
+      turn = "gote";
+    } else {
+      goteMs += incMs;
+      turn = "sente";
+    }
+    lastTick = performance.now();
+    lastBeepSec = -1;
+    beep(side === "sente" ? 880 : 660, 0.06);
+    sendPacket({ type: "CLOCK_TAP", movedSide: side, nextTurn: turn, moveNumber: moveCount, senteMs, goteMs, ts: Date.now() });
+    render();
+  }
+
+  padSente.addEventListener("pointerdown", (e) => { e.preventDefault(); handleTap("sente"); });
+  padGote.addEventListener("pointerdown", (e) => { e.preventDefault(); handleTap("gote"); });
+
+  document.getElementById("ruleSelect").addEventListener("change", (e) => {
+    const [sec, inc] = e.target.value.split(",").map(Number);
+    initMs = sec * 1000;
+    incMs = inc * 1000;
+    resetClock();
+  });
+
+  function resetClock() {
+    senteMs = initMs;
+    goteMs = initMs;
+    turn = null;
+    paused = false;
+    gameOver = false;
+    moveCount = 0;
+    lastBeepSec = -1;
+    document.getElementById("btnPause").textContent = "一時停止";
+    sendPacket({ type: "CLOCK_RESET", initMs, incMs });
+    render();
+  }
+
+  document.getElementById("btnReset").addEventListener("click", resetClock);
+  document.getElementById("btnPause").addEventListener("click", () => {
+    if (turn === null || gameOver) return;
+    paused = !paused;
+    lastTick = performance.now();
+    document.getElementById("btnPause").textContent = paused ? "再開" : "一時停止";
+    render();
+  });
+
+  document.getElementById("btnFinish").addEventListener("click", () => {
+    if (gameOver) return;
+    gameOver = true;
+    beep(440, 0.25);
+    sendPacket({ type: "GAME_END", reason: "manual", moveCount, ts: Date.now() });
+    render();
+  });
+
+  setInterval(() => {
+    const now = performance.now();
+    const dt = now - lastTick;
+    lastTick = now;
+    if (turn && !paused && !gameOver) {
+      if (turn === "sente") {
+        senteMs -= dt;
+        if (senteMs > 0 && senteMs < 10000) {
+          const sec = Math.ceil(senteMs / 1000);
+          if (sec !== lastBeepSec) { lastBeepSec = sec; beep(1100, 0.04); }
+        }
+        if (senteMs <= 0) {
+          senteMs = 0; gameOver = true; beep(300, 0.4);
+          sendPacket({ type: "GAME_END", reason: "timeout_sente", moveCount, ts: Date.now() });
+        }
+      } else {
+        goteMs -= dt;
+        if (goteMs > 0 && goteMs < 10000) {
+          const sec = Math.ceil(goteMs / 1000);
+          if (sec !== lastBeepSec) { lastBeepSec = sec; beep(1100, 0.04); }
+        }
+        if (goteMs <= 0) {
+          goteMs = 0; gameOver = true; beep(300, 0.4);
+          sendPacket({ type: "GAME_END", reason: "timeout_gote", moveCount, ts: Date.now() });
+        }
+      }
+      render();
+    }
+  }, 50);
+
+  render();
+})();
+</script>
+</body>
+</html>
