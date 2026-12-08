@@ -213,11 +213,7 @@
     <button id="btnStartAuto" class="green" disabled>▶ 自動対局スタート</button>
     <button id="btnStopAuto" class="red" style="display:none;">⏹ 自動記録ストップ</button>
     <button id="btnRebase" class="gray" style="display:none;">🔄 カメラ基準更新</button>
-    <select id="sensitivitySelect" title="検知感度">
-      <option value="1.0" selected>感度: 標準（推奨）</option>
-      <option value="0.8">感度: 反応しやすく</option>
-      <option value="1.25">感度: 誤反応を抑える</option>
-    </select>
+    <select id="sensitivitySelect" title="検知感度（推奨固定）" disabled style="opacity:0.85;cursor:not-allowed;"><option value="1.0" selected>推奨 (固定)</option></select>
     <button id="btnInitManual" class="gray" disabled>開始局面にセット</button>
     <button id="btnStepManual" class="gray" disabled>📸 1手手動記録</button>
   </div>
@@ -1213,7 +1209,7 @@
     function computeRawCellDiffs(befRgba, aftRgba) {
       const fBef = extractNormalizedGray180(befRgba);
       const fAft = extractNormalizedGray180(aftRgba);
-      const rawDiffs = new Float32Array(81);
+      let rawDiffs = new Float32Array(81);
       const cellPix = new Float32Array(196);
       for (let rIdx = 0; rIdx < 9; rIdx++) {
         for (let cIdx = 0; cIdx < 9; cIdx++) {
@@ -1459,10 +1455,51 @@
       };
     }
 
-    async function recordMoveFromWarped(warpedRgba, requireStrictEvidence = false, ignorePixelGate = false) {
+    
+function rotateRgba180(src) {
+  if (!src) return src;
+  const isImgData = !!(src.data && src.width && src.height);
+  const data = isImgData ? src.data : src;
+  const out = new Uint8ClampedArray(data.length);
+  for (let i = 0, j = data.length - 4; i < data.length; i += 4, j -= 4) {
+    out[i] = data[j];
+    out[i + 1] = data[j + 1];
+    out[i + 2] = data[j + 2];
+    out[i + 3] = data[j + 3];
+  }
+  if (isImgData) {
+    try { return new ImageData(out, src.width, src.height); } catch (e) { return { data: out, width: src.width, height: src.height }; }
+  }
+  return out;
+}
+function calcRawCellDiffs900(rgbaA, rgbaB) {
+  const a = (rgbaA && rgbaA.data) ? rgbaA.data : rgbaA;
+  const b = (rgbaB && rgbaB.data) ? rgbaB.data : rgbaB;
+  const diffs = new Float32Array(81);
+  if (!a || !b || a.length < 900 * 900 * 4) return diffs;
+  for (let r = 0; r < 9; r++) {
+    for (let c = 0; c < 9; c++) {
+      let sum = 0, cnt = 0;
+      const y0 = r * 100 + 18, y1 = (r + 1) * 100 - 18;
+      const x0 = c * 100 + 18, x1 = (c + 1) * 100 - 18;
+      for (let y = y0; y < y1; y += 4) {
+        const rowOff = y * 900 * 4;
+        for (let x = x0; x < x1; x += 4) {
+          const p = rowOff + x * 4;
+          sum += Math.abs(a[p] - b[p]) + Math.abs(a[p + 1] - b[p + 1]) + Math.abs(a[p + 2] - b[p + 2]);
+          cnt += 3;
+        }
+      }
+      diffs[r * 9 + c] = cnt > 0 ? (sum / cnt) : 0;
+    }
+  }
+  return diffs;
+}
+
+async function recordMoveFromWarped(warpedRgba, requireStrictEvidence = false, ignorePixelGate = false) {
       if (!prevWarpedRgba) return false;
-      const probsAfter = await predictBoardProbs(warpedRgba);
-      const rawDiffs = computeRawCellDiffs(prevWarpedRgba, warpedRgba);
+      let probsAfter = await predictBoardProbs(warpedRgba);
+      let rawDiffs = computeRawCellDiffs(prevWarpedRgba, warpedRgba);
       const sortedDiffs = Array.from(rawDiffs).sort((a, b) => a - b);
       const medDiff = sortedDiffs[40];
 
@@ -1500,7 +1537,39 @@
         }
       }
     }
-    for (const m of legalMoves) {
+    if (gameState.moveCount === 0 && window._autoSenteSidePending && prevProbs && probsAfter) {
+  let topVacateScore = 0, bottomVacateScore = 0;
+  for (let r = 0; r < 9; r++) {
+    for (let c = 0; c < 9; c++) {
+      const prevP = prevProbs[r][c].probs;
+      const afterP = probsAfter[r][c].probs;
+      if (prevP.empty >= 0.45) continue;
+      const vacateGain = Math.max(0, afterP.empty - prevP.empty);
+      const pix = (rawDiffs && rawDiffs[r * 9 + c]) ? rawDiffs[r * 9 + c] : 0;
+      const moveSignal = vacateGain * 10 + (pix >= 2.2 ? pix * 0.35 : 0);
+      if (r <= 2) topVacateScore += moveSignal;
+      else if (r >= 6) bottomVacateScore += moveSignal;
+    }
+  }
+  if (topVacateScore > 2.2 && topVacateScore > bottomVacateScore * 1.45) {
+    senteSide = "top";
+    window._autoSenteSidePending = false;
+    warpedRgba = rotateRgba180(warpedRgba);
+    if (prevWarpedRgba) prevWarpedRgba = rotateRgba180(prevWarpedRgba);
+    if (settledGray && settledGray.reverse) settledGray.reverse();
+    if (prevGray && prevGray.reverse) prevGray.reverse();
+    prevProbs = prevWarpedRgba ? await predictBoardProbs(prevWarpedRgba) : null;
+    probsAfter = await predictBoardProbs(warpedRgba);
+    if (prevWarpedRgba) rawDiffs = calcRawCellDiffs900(prevWarpedRgba, warpedRgba);
+    if (typeof renderGameUI === "function") renderGameUI();
+    if (typeof statusBar !== "undefined" && statusBar) {
+      statusBar.textContent = "🔄 初手の動きから【上側が先手】と自動判定しました";
+    }
+  } else if (bottomVacateScore > 2.2) {
+    window._autoSenteSidePending = false;
+  }
+}
+for (const m of legalMoves) {
         const nextBoard = applyMoveOnTempBoard(gameState.board, m, gameState.turn);
         const dstR = m.to[1] - 1, dstC = 9 - m.to[0];
         const dstIdx = dstR * 9 + dstC;
@@ -2004,6 +2073,10 @@
     }
 
     async function initializeSessionBoard() {
+  if (typeof senteSide !== "undefined" && senteSide !== "bottom") {
+    senteSide = "bottom";
+  }
+  window._autoSenteSidePending = true;
       const warpedRgba = warpPerspectiveTo900();
       resetTensorCache();
       gameState = createInitialGameState();
@@ -2054,7 +2127,7 @@
     });
 
     function getAdjustedThresholds() {
-      const mult = parseFloat(sensitivitySelect.value) || 1.0;
+      const mult = 1.0;
       return { motionThresh: baseMotionThresh * mult, cellTrigger: baseCellTrigger * mult };
     }
 
