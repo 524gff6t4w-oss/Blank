@@ -1470,6 +1470,8 @@
       const llStay = computeBoardLogLikelihood(gameState.board, probsAfter);
       const legalMoves = generateLegalMovesForTurn(gameState.board, gameState.hands, gameState.turn);
       const scored = [];
+  const maxCellDiff = rawDiffs ? Math.max(...Array.from(rawDiffs)) : 0;
+  window._lastRejectDetail = (gameState.turn === "sente" ? "先手番" : "後手番") + "/変化:" + maxCellDiff.toFixed(1) + "/候補:" + legalMoves.length;
 
       let anyOwnPieceVacated = false;
       for (let r = 0; r < 9; r++) {
@@ -1583,23 +1585,26 @@
           const oppReplaced = isCapture && ((prevOppProb - afterOppProb >= 0.20) || dstLandedProb >= 0.22 || (!ignorePixelGate && rawDiffs[dstIdx] >= 3.2));
 
           if (requireStrictEvidence) {
-            if (!isVacated && (srcPa.empty < 0.24 || (!ignorePixelGate && rawDiffs[srcIdx] < 1.0))) continue;
-            if (srcStillPresent > 0.52) continue;
-            if (destPa.empty > 0.68) continue;
-            if (!isCapture && !ignorePixelGate && rawDiffs[dstIdx] < 1.1) continue;
+            if (!isVacated && (srcPa.empty < 0.24 || (!ignorePixelGate && rawDiffs[srcIdx] < 0.55))) continue;
+            if (srcStillPresent > 0.68) continue;
+            if (destPa.empty > 0.82) continue;
+            if (!isCapture && !ignorePixelGate && rawDiffs[dstIdx] < 0.55) continue;
             if (isCapture && !oppReplaced && dstLandedProb < 0.18) continue;
           }
           const ev = evaluateCandidateBoard(nextBoard, [srcIdx, dstIdx], probsAfter, llStay, rawDiffs, medDiff);
           ev.score += (srcPa.empty - 0.28) * 1.1 + srcDrop * 0.85 - srcStillPresent * 1.1;
           if (isVacated) ev.score += 0.45;
           if (isCapture && oppReplaced) ev.score += 0.55 + dstLandedProb * 0.9;
-          if (requireStrictEvidence && (ev.llGain < 0.28 || ev.score < 0.55)) continue;
+          if (requireStrictEvidence && (ev.llGain < 0.02 || ev.score < 0.20)) continue;
           scored.push({ move: m, ...ev });
         }
       }
       scored.sort((a, b) => b.score - a.score);
 
-      if (scored.length > 0) {
+      if (scored.length === 0) {
+    window._lastRejectDetail = (gameState.turn === "sente" ? "先手番" : "後手番") + "/最大変化:" + maxCellDiff.toFixed(1) + "/一致0件";
+  }
+  if (scored.length > 0) {
         const best = scored[0];
         historyStack.push({
           gameState: JSON.parse(JSON.stringify(gameState)),
@@ -2008,7 +2013,21 @@
               settledGray = extractNormalizedGray180(prevWarpedRgba);
               prevGray = new Float32Array(settledGray);
             }
-            if (!statusBar.textContent.startsWith("⚠️")) statusBar.textContent = "ℹ️ 変化量が小さくスキップしました（もう一度指し直すか画面を更新してください）。";
+        const detail = window._lastRejectDetail ? " [" + window._lastRejectDetail + "]" : "";
+        statusBar.textContent = "ℹ️ スキップ" + detail + (item._isRetry ? "（再照合後も一致なし）" : "（0.35秒後に再照合...）");
+        if (!item._isRetry && moveQueue.length === 0) {
+          setTimeout(() => {
+            try {
+              if (typeof isAutoRecording !== "undefined" && isAutoRecording && typeof warpPerspectiveTo900 === "function") {
+                const retryWarped = warpPerspectiveTo900();
+                if (retryWarped) {
+                  moveQueue.push({ warpedRgba: retryWarped, _isRetry: true });
+                  processMoveQueue();
+                }
+              }
+            } catch (e) {}
+          }, 350);
+        }
           }
         }
       } finally {
