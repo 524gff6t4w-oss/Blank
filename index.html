@@ -194,6 +194,7 @@
     .kifu-actions { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
   </style>
   <link rel="manifest" href="./manifest.json">
+<style id="hide-sens-orient-css">#sensitivitySelect{display:none !important;}</style>
 </head>
 <body>
   <header>
@@ -206,14 +207,14 @@
   <div class="toolbar">
     <button id="btnStartCam">📷 カメラ起動</button>
     <button id="btnAutoCorners" class="orange">🔍 角を自動検出</button>
-    <select id="senteSideSelect" title="先手の位置">
+    <select style="display:none !important;" id="senteSideSelect" title="先手の位置">
       <option value="bottom" selected>向き: 下側が先手(▲)</option>
       <option value="top">向き: 上側が先手(▲)</option>
     </select>
     <button id="btnStartAuto" class="green" disabled>▶ 自動対局スタート</button>
     <button id="btnStopAuto" class="red" style="display:none;">⏹ 自動記録ストップ</button>
     <button id="btnRebase" class="gray" style="display:none;">🔄 カメラ基準更新</button>
-    <select id="sensitivitySelect" title="検知感度（推奨固定）" disabled style="opacity:0.85;cursor:not-allowed;"><option value="1.0" selected>推奨 (固定)</option></select>
+    <select id="sensitivitySelect" title="検知感度（推奨固定）" disabled style="display:none !important;opacity:0.85;cursor:not-allowed;"><option value="1.0" selected>推奨 (固定)</option></select>
     <button id="btnInitManual" class="gray" disabled>開始局面にセット</button>
     <button id="btnStepManual" class="gray" disabled>📸 1手手動記録</button>
   </div>
