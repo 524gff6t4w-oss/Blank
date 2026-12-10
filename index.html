@@ -1600,6 +1600,30 @@
         }
       }
       scored.sort((a, b) => b.score - a.score);
+  if (scored.length === 0 && typeof maxCellDiff !== "undefined" && maxCellDiff >= 1.2) {
+    for (const m of legalMoves) {
+      const nextBoard = applyMoveOnTempBoard(gameState.board, m, gameState.turn);
+      const dstR = m.to[1] - 1, dstC = 9 - m.to[0];
+      const dstIdx = dstR * 9 + dstC;
+      const destPa = probsAfter[dstR][dstC].probs;
+      if (m.type === "drop") {
+        const landedP = destPa[m.piece] || 0;
+        const ev = evaluateCandidateBoard(nextBoard, [dstIdx], probsAfter, llStay, rawDiffs, medDiff);
+        ev.score += landedP * 1.4 - (destPa.empty || 0) * 0.8;
+        if (ev.score > -0.15) scored.push({ move: m, ...ev });
+      } else {
+        const srcR = m.from[1] - 1, srcC = 9 - m.from[0];
+        const srcIdx = srcR * 9 + srcC;
+        const srcPa = probsAfter[srcR][srcC].probs;
+        const landedPiece = m.promote ? ({ pawn: "pro_pawn", lance: "pro_lance", knight: "pro_knight", silver: "pro_silver", bishop: "horse", rook: "dragon" }[m.piece] || m.piece) : m.piece;
+        const dstLandedProb = destPa[landedPiece] || 0;
+        const ev = evaluateCandidateBoard(nextBoard, [srcIdx, dstIdx], probsAfter, llStay, rawDiffs, medDiff);
+        ev.score += (srcPa.empty || 0) * 1.1 + dstLandedProb * 1.2 - (srcPa[m.piece] || 0) * 1.0;
+        if (ev.score > -0.15) scored.push({ move: m, ...ev });
+      }
+    }
+    scored.sort((a, b) => b.score - a.score);
+  }
 
       if (scored.length === 0) {
     window._lastRejectDetail = (gameState.turn === "sente" ? "先手番" : "後手番") + "/最大変化:" + maxCellDiff.toFixed(1) + "/一致0件";
@@ -2015,13 +2039,13 @@
             }
         const detail = window._lastRejectDetail ? " [" + window._lastRejectDetail + "]" : "";
         statusBar.textContent = "ℹ️ スキップ" + detail + (item._isRetry ? "（再照合後も一致なし）" : "（0.35秒後に再照合...）");
-        if (!item._isRetry && moveQueue.length === 0) {
+        if ((item._retryCount || 0) < 2 && moveQueue.length === 0) {
           setTimeout(() => {
             try {
               if (typeof isAutoRecording !== "undefined" && isAutoRecording && typeof warpPerspectiveTo900 === "function") {
                 const retryWarped = warpPerspectiveTo900();
                 if (retryWarped) {
-                  moveQueue.push({ warpedRgba: retryWarped, _isRetry: true });
+                  moveQueue.push({ warpedRgba: retryWarped, _retryCount: (item._retryCount || 0) + 1 });
                   processMoveQueue();
                 }
               }
