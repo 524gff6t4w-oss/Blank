@@ -1562,7 +1562,7 @@
           const ev = evaluateCandidateBoard(nextBoard, [dstIdx], probsAfter, llStay, rawDiffs, medDiff);
           ev.score += normHandProb * 1.15 + rawPieceProb * 1.05;
           if (confirmedEmptyToOccupied) ev.score += 0.25;
-          if (requireStrictEvidence && (ev.llGain < 0.58 || ev.score < 0.92)) continue;
+          if (requireStrictEvidence && (ev.llGain < 0.42 || ev.score < 0.75)) continue;
           scored.push({ move: m, ...ev });
         } else {
           const srcR = m.from[1] - 1, srcC = 9 - m.from[0];
@@ -1583,17 +1583,17 @@
           const oppReplaced = isCapture && ((prevOppProb - afterOppProb >= 0.20) || dstLandedProb >= 0.22 || (!ignorePixelGate && rawDiffs[dstIdx] >= 3.2));
 
           if (requireStrictEvidence) {
-            if (!isVacated && (srcPa.empty < 0.24 || (!ignorePixelGate && rawDiffs[srcIdx] < 2.0))) continue;
+            if (!isVacated && (srcPa.empty < 0.24 || (!ignorePixelGate && rawDiffs[srcIdx] < 1.5))) continue;
             if (srcStillPresent > 0.36) continue;
             if (destPa.empty > 0.52) continue;
-            if (!isCapture && !ignorePixelGate && rawDiffs[dstIdx] < 2.6) continue;
+            if (!isCapture && !ignorePixelGate && rawDiffs[dstIdx] < 1.8) continue;
             if (isCapture && !oppReplaced && dstLandedProb < 0.18) continue;
           }
           const ev = evaluateCandidateBoard(nextBoard, [srcIdx, dstIdx], probsAfter, llStay, rawDiffs, medDiff);
           ev.score += (srcPa.empty - 0.28) * 1.1 + srcDrop * 0.85 - srcStillPresent * 1.1;
           if (isVacated) ev.score += 0.45;
           if (isCapture && oppReplaced) ev.score += 0.55 + dstLandedProb * 0.9;
-          if (requireStrictEvidence && (ev.llGain < 0.72 || ev.score < 1.00)) continue;
+          if (requireStrictEvidence && (ev.llGain < 0.48 || ev.score < 0.78)) continue;
           scored.push({ move: m, ...ev });
         }
       }
@@ -1609,6 +1609,17 @@
         });
         window._lastCommittedAt = performance.now();
           const moveJp = applyMoveToState(best.move, warpedRgba, probsAfter);
+          const _postCommitResetDone = true;
+          try {
+            if (typeof extractNormalizedGray180 === "function") {
+              const postG = extractNormalizedGray180(warpedRgba);
+              if (typeof settledGray !== "undefined" && settledGray && postG && postG.length === settledGray.length) settledGray.set(postG);
+              if (typeof prevGray !== "undefined" && prevGray && postG && postG.length === prevGray.length) prevGray.set(postG);
+            }
+            if (typeof motionState !== "undefined") motionState = "IDLE";
+            if (typeof stableCount !== "undefined") stableCount = 0;
+            if (typeof occlusionHoldCount !== "undefined") occlusionHoldCount = 0;
+          } catch (e) {}
         settledGray = extractNormalizedGray180(warpedRgba);
         prevGray = new Float32Array(settledGray);
         renderGameUI();
@@ -2086,7 +2097,18 @@
 
       autoTimer = setInterval(() => {
         if (!isAutoRecording) return;
-  if (window._lastCommittedAt && (performance.now() - window._lastCommittedAt) < 650) { prevGray.set(sampleShadowFreeFrame180().feat); return; }
+  if (window._lastCommittedAt && (performance.now() - window._lastCommittedAt) < 450) {
+    try {
+      if (typeof extractNormalizedGray180 === "function" && typeof warpPerspectiveTo900 === "function" && typeof prevGray !== "undefined" && prevGray) {
+        const g = extractNormalizedGray180(warpPerspectiveTo900());
+        if (g && g.length === prevGray.length) {
+          prevGray.set(g);
+          if (typeof settledGray !== "undefined" && settledGray && settledGray.length === g.length) settledGray.set(g);
+        }
+      }
+    } catch (e) {}
+    return;
+  }
         const { feat: curGray, skinCount } = sampleShadowFreeFrame180();
         const frameMotion = meanAbsDiff(curGray, prevGray);
         const { top1Excess, top2Excess, top3Excess, top8Excess } = analyzeCellExcess(curGray, settledGray);
