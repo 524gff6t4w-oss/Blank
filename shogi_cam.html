@@ -2008,7 +2008,7 @@
               settledGray = extractNormalizedGray180(prevWarpedRgba);
               prevGray = new Float32Array(settledGray);
             }
-            statusBar.textContent = "ℹ️ 変化量が小さくスキップしました（0.5秒静止後に自動再照合します）。";
+            if (!statusBar.textContent.startsWith("⚠️")) statusBar.textContent = "ℹ️ 変化量が小さくスキップしました（もう一度指し直すか画面を更新してください）。";
           }
         }
       } finally {
