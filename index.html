@@ -1562,7 +1562,7 @@
           const ev = evaluateCandidateBoard(nextBoard, [dstIdx], probsAfter, llStay, rawDiffs, medDiff);
           ev.score += normHandProb * 1.15 + rawPieceProb * 1.05;
           if (confirmedEmptyToOccupied) ev.score += 0.25;
-          if (requireStrictEvidence && (ev.llGain < 0.42 || ev.score < 0.75)) continue;
+          if (requireStrictEvidence && (ev.llGain < 0.25 || ev.score < 0.52)) continue;
           scored.push({ move: m, ...ev });
         } else {
           const srcR = m.from[1] - 1, srcC = 9 - m.from[0];
@@ -1583,17 +1583,17 @@
           const oppReplaced = isCapture && ((prevOppProb - afterOppProb >= 0.20) || dstLandedProb >= 0.22 || (!ignorePixelGate && rawDiffs[dstIdx] >= 3.2));
 
           if (requireStrictEvidence) {
-            if (!isVacated && (srcPa.empty < 0.24 || (!ignorePixelGate && rawDiffs[srcIdx] < 1.5))) continue;
-            if (srcStillPresent > 0.36) continue;
-            if (destPa.empty > 0.52) continue;
-            if (!isCapture && !ignorePixelGate && rawDiffs[dstIdx] < 1.8) continue;
+            if (!isVacated && (srcPa.empty < 0.24 || (!ignorePixelGate && rawDiffs[srcIdx] < 1.0))) continue;
+            if (srcStillPresent > 0.52) continue;
+            if (destPa.empty > 0.68) continue;
+            if (!isCapture && !ignorePixelGate && rawDiffs[dstIdx] < 1.1) continue;
             if (isCapture && !oppReplaced && dstLandedProb < 0.18) continue;
           }
           const ev = evaluateCandidateBoard(nextBoard, [srcIdx, dstIdx], probsAfter, llStay, rawDiffs, medDiff);
           ev.score += (srcPa.empty - 0.28) * 1.1 + srcDrop * 0.85 - srcStillPresent * 1.1;
           if (isVacated) ev.score += 0.45;
           if (isCapture && oppReplaced) ev.score += 0.55 + dstLandedProb * 0.9;
-          if (requireStrictEvidence && (ev.llGain < 0.48 || ev.score < 0.78)) continue;
+          if (requireStrictEvidence && (ev.llGain < 0.28 || ev.score < 0.55)) continue;
           scored.push({ move: m, ...ev });
         }
       }
@@ -1610,6 +1610,11 @@
         window._lastCommittedAt = performance.now();
           const moveJp = applyMoveToState(best.move, warpedRgba, probsAfter);
           const _postCommitResetDone = true;
+              const _prevBoardSynced = true;
+          try {
+            if (typeof prevWarpedRgba !== "undefined") prevWarpedRgba = warpedRgba;
+            if (typeof prevProbs !== "undefined") prevProbs = probsAfter;
+          } catch (e) {}
           try {
             if (typeof extractNormalizedGray180 === "function") {
               const postG = extractNormalizedGray180(warpedRgba);
