@@ -1641,7 +1641,7 @@
           const _postCommitResetDone = true;
               const _prevBoardSynced = true;
           try {
-            if (typeof prevWarpedRgba !== "undefined" && warpedRgba) prevWarpedRgba = new Uint8ClampedArray(warpedRgba);
+            if (typeof prevWarpedRgba !== "undefined") prevWarpedRgba = warpedRgba;
             if (typeof prevProbs !== "undefined") prevProbs = probsAfter;
           } catch (e) {}
           try {
@@ -1657,8 +1657,7 @@
         settledGray = extractNormalizedGray180(warpedRgba);
         prevGray = new Float32Array(settledGray);
         renderGameUI();
-        window._readyForNextMoveAt = performance.now();
-          statusBar.textContent = `✅ ${gameState.moveCount}手目 記録完了：${moveJp} (${Math.round(lastAiMs)}ms / 尤度:+${best.llGain.toFixed(1)})`;
+        statusBar.textContent = `✅ ${gameState.moveCount}手目 記録完了：${moveJp} (${Math.round(lastAiMs)}ms / 尤度:+${best.llGain.toFixed(1)})`;
         return true;
       }
 
