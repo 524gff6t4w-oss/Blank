@@ -1630,7 +1630,8 @@
   }
   if (scored.length > 0) {
         const best = scored[0];
-        historyStack.push({
+        if (historyStack.length > 40) historyStack.shift();
+    historyStack.push({
           gameState: JSON.parse(JSON.stringify(gameState)),
           prevWarpedRgba: new Uint8ClampedArray(prevWarpedRgba),
           prevProbs,
@@ -1705,7 +1706,8 @@
         }
 
         if (bestPair && bestPairScore > 2.4) {
-          historyStack.push({
+          if (historyStack.length > 40) historyStack.shift();
+    historyStack.push({
             gameState: JSON.parse(JSON.stringify(gameState)),
             prevWarpedRgba: new Uint8ClampedArray(prevWarpedRgba),
             prevProbs,
@@ -1802,7 +1804,8 @@
           prevWarpedRgba = new Uint8ClampedArray(snap1.prevWarpedRgba);
           prevProbs = snap1.prevProbs;
 
-          historyStack.push({
+          if (historyStack.length > 40) historyStack.shift();
+    historyStack.push({
             gameState: JSON.parse(JSON.stringify(gameState)),
             prevWarpedRgba: new Uint8ClampedArray(prevWarpedRgba),
             prevProbs,
@@ -1872,7 +1875,8 @@
             prevWarpedRgba = new Uint8ClampedArray(snap2.prevWarpedRgba);
             prevProbs = snap2.prevProbs;
 
-            historyStack.push({
+            if (historyStack.length > 40) historyStack.shift();
+    historyStack.push({
               gameState: JSON.parse(JSON.stringify(gameState)),
               prevWarpedRgba: new Uint8ClampedArray(prevWarpedRgba),
               prevProbs,
@@ -2050,7 +2054,7 @@
                 }
               }
             } catch (e) {}
-          }, 350);
+          }, 180);
         }
           }
         }
@@ -2184,125 +2188,135 @@
         }
 
       const { motionThresh, cellTrigger } = getAdjustedThresholds();
-  // 影に左右されない「正規化エッジ勾配(輪郭)」＋「シャドウフリー色比率」特徴量を抽出
-  if (!window._extractShadowInvFeat) {
-    window._extractShadowInvFeat = function(rgba) {
-      if (!rgba || rgba.length < 900 * 900 * 4) return null;
-      // 81マス × 25サンプル点 × 4特徴(gx, gy, cr, cb)
-      const feat = new Float32Array(81 * 25 * 4);
-      let ptr = 0;
-      for (let r = 0; r < 9; r++) {
-        for (let c = 0; c < 9; c++) {
-          const baseY = r * 100 + 18;
-          const baseX = c * 100 + 18;
-          for (let dy = 0; dy < 5; dy++) {
-            const y = baseY + dy * 14;
-            for (let dx = 0; dx < 5; dx++) {
-              const x = baseX + dx * 14;
-              const i0 = (y * 900 + x) * 4;
-              const ix = (y * 900 + (x + 7)) * 4;
-              const iy = ((y + 7) * 900 + x) * 4;
-              const r0 = rgba[i0], g0 = rgba[i0 + 1], b0 = rgba[i0 + 2];
-              const l0 = r0 * 0.299 + g0 * 0.587 + b0 * 0.114;
-              const lx = rgba[ix] * 0.299 + rgba[ix + 1] * 0.587 + rgba[ix + 2] * 0.114;
-              const ly = rgba[iy] * 0.299 + rgba[iy + 1] * 0.587 + rgba[iy + 2] * 0.114;
-              const sum = r0 + g0 + b0 + 36;
-              feat[ptr++] = (lx - l0) / (lx + l0 + 28);
-              feat[ptr++] = (ly - l0) / (ly + l0 + 28);
-              feat[ptr++] = r0 / sum;
-              feat[ptr++] = b0 / sum;
+      if (!window._extractShadowInvFeat) {
+        window._extractShadowInvFeat = function(rgba) {
+          if (!rgba || rgba.length < 900 * 900 * 4) return null;
+          const feat = new Float32Array(81 * 25 * 4);
+          let ptr = 0;
+          for (let r = 0; r < 9; r++) {
+            for (let c = 0; c < 9; c++) {
+              const baseY = r * 100 + 18;
+              const baseX = c * 100 + 18;
+              for (let dy = 0; dy < 5; dy++) {
+                const y = baseY + dy * 14;
+                for (let dx = 0; dx < 5; dx++) {
+                  const x = baseX + dx * 14;
+                  const i0 = (y * 900 + x) * 4;
+                  const ix = (y * 900 + (x + 7)) * 4;
+                  const iy = ((y + 7) * 900 + x) * 4;
+                  const r0 = rgba[i0], g0 = rgba[i0 + 1], b0 = rgba[i0 + 2];
+                  const l0 = r0 * 0.299 + g0 * 0.587 + b0 * 0.114;
+                  const lx = rgba[ix] * 0.299 + rgba[ix + 1] * 0.587 + rgba[ix + 2] * 0.114;
+                  const ly = rgba[iy] * 0.299 + rgba[iy + 1] * 0.587 + rgba[iy + 2] * 0.114;
+                  const sum = r0 + g0 + b0 + 36;
+                  feat[ptr++] = (lx - l0) / (lx + l0 + 28);
+                  feat[ptr++] = (ly - l0) / (ly + l0 + 28);
+                  feat[ptr++] = r0 / sum;
+                  feat[ptr++] = b0 / sum;
+                }
+              }
+            }
+          }
+          return feat;
+        };
+      }
+
+      const curWarpedNow = typeof warpPerspectiveTo900 === "function" ? warpPerspectiveTo900() : null;
+      const curInvFeat = curWarpedNow ? window._extractShadowInvFeat(curWarpedNow) : null;
+      if (typeof prevWarpedRgba !== "undefined" && prevWarpedRgba && window._cachedRefWarped !== prevWarpedRgba) {
+        window._cachedRefFeat = window._extractShadowInvFeat(prevWarpedRgba);
+        window._cachedRefWarped = prevWarpedRgba;
+      }
+
+      let sleeveVal = 0;
+      let structMotion = 0;
+      if (curInvFeat && window._cachedRefFeat) {
+        const refF = window._cachedRefFeat;
+        const cellOcc = new Float32Array(81);
+        for (let cell = 0; cell < 81; cell++) {
+          let sumDiff = 0;
+          const base = cell * 100;
+          for (let p = 0; p < 100; p += 4) {
+            const idx = base + p;
+            const dgx = Math.abs(curInvFeat[idx] - refF[idx]);
+            const dgy = Math.abs(curInvFeat[idx + 1] - refF[idx + 1]);
+            const dcr = Math.abs(curInvFeat[idx + 2] - refF[idx + 2]);
+            const dcb = Math.abs(curInvFeat[idx + 3] - refF[idx + 3]);
+            sumDiff += (dgx + dgy) * 18 + (dcr + dcb) * 42;
+          }
+          cellOcc[cell] = sumDiff / 25;
+        }
+        const sortedOcc = Array.from(cellOcc).sort((a, b) => b - a);
+        const medOcc = sortedOcc[40];
+        // 1〜2手分の駒ズレ(上位2〜4マス)では反応せず、5マス以上覆う手・袖だけを検知
+        const multiCellCover = (sortedOcc[4] + sortedOcc[5]) * 0.5 - medOcc;
+        sleeveVal = Math.max(0, multiCellCover - 1.15);
+
+        if (window._prevInvFeat && window._prevInvFeat.length === curInvFeat.length) {
+          let mSum = 0;
+          for (let i = 0; i < curInvFeat.length; i += 4) {
+            mSum += Math.abs(curInvFeat[i] - window._prevInvFeat[i]) + Math.abs(curInvFeat[i + 1] - window._prevInvFeat[i + 1]);
+          }
+          structMotion = (mSum / (curInvFeat.length / 4)) * 100;
+        }
+        window._prevInvFeat = curInvFeat;
+      }
+
+      const isSleeveOrHandIn = sleeveVal > 1.05 || structMotion > 2.1;
+      const isSleeveOrHandPresent = sleeveVal > 0.95 || structMotion > 1.35;
+
+      motionInfo.textContent = `袖(影無効):${sleeveVal.toFixed(2)} / 輪郭動:${structMotion.toFixed(2)} / 手数:${gameState.moveCount}`;
+      threshInfo.textContent = `高速袖検知 [0.22秒ロック・永久待機防止ON]`;
+
+      if (motionState === "IDLE") {
+        occlusionHoldCount = 0;
+        if (isSleeveOrHandIn) {
+          motionState = "MOVING";
+          stableCount = 0;
+          phaseBadge.textContent = `✋ 手・袖を検知中 (袖:${sleeveVal.toFixed(2)})`;
+          phaseBadge.className = "phase-badge moving";
+        }
+      } else {
+        if (isSleeveOrHandPresent) {
+          stableCount = 0;
+          if (structMotion < 0.85) {
+            occlusionHoldCount += 1;
+            // 静止しているのに数値が残る場合は約0.9秒で基準を自動補正し永久ロックを防止
+            if (occlusionHoldCount >= 8 && curInvFeat) {
+              window._cachedRefFeat = curInvFeat;
+              motionState = "IDLE";
+              occlusionHoldCount = 0;
+              phaseBadge.textContent = "🟢監視中 (基準自動補正完了)";
+              phaseBadge.className = "phase-badge idle";
+            } else {
+              phaseBadge.textContent = `✋ 手・袖が抜けるのを待機中 (袖:${sleeveVal.toFixed(2)})`;
+            }
+          } else {
+            occlusionHoldCount = 0;
+            phaseBadge.textContent = `✋ 手・袖が抜けるのを待機中 (袖:${sleeveVal.toFixed(2)})`;
+          }
+        } else {
+          occlusionHoldCount = 0;
+          stableCount += 1;
+          const needFrames = 2;
+          phaseBadge.textContent = `⚡ 高速確定中 (${stableCount}/${needFrames})`;
+          if (stableCount >= needFrames) {
+            const snapWarped = curWarpedNow || warpPerspectiveTo900();
+            settledGray = new Float32Array(curGray);
+            if (snapWarped) {
+              moveQueue.push({ warpedRgba: new Uint8ClampedArray(snapWarped) });
+              processMoveQueue();
+            }
+            motionState = "IDLE";
+            stableCount = 0;
+            if (!isProcessingQueue) {
+              phaseBadge.textContent = "🟢監視中 (袖:0.00)";
+              phaseBadge.className = "phase-badge idle";
             }
           }
         }
       }
-      return feat;
-    };
-  }
-
-  const curWarpedNow = typeof warpPerspectiveTo900 === "function" ? warpPerspectiveTo900() : null;
-  const curInvFeat = curWarpedNow ? window._extractShadowInvFeat(curWarpedNow) : null;
-  if (typeof prevWarpedRgba !== "undefined" && prevWarpedRgba && window._cachedRefWarped !== prevWarpedRgba) {
-    window._cachedRefFeat = window._extractShadowInvFeat(prevWarpedRgba);
-    window._cachedRefWarped = prevWarpedRgba;
-  }
-
-  let sleeveVal = 0;
-  let structMotion = 0;
-  if (curInvFeat && window._cachedRefFeat) {
-    const refF = window._cachedRefFeat;
-    const cellOcc = new Float32Array(81);
-    for (let cell = 0; cell < 81; cell++) {
-      let sumDiff = 0;
-      const base = cell * 100;
-      for (let p = 0; p < 100; p += 4) {
-        const idx = base + p;
-        const dgx = Math.abs(curInvFeat[idx] - refF[idx]);
-        const dgy = Math.abs(curInvFeat[idx + 1] - refF[idx + 1]);
-        const dcr = Math.abs(curInvFeat[idx + 2] - refF[idx + 2]);
-        const dcb = Math.abs(curInvFeat[idx + 3] - refF[idx + 3]);
-        sumDiff += (dgx + dgy) * 18 + (dcr + dcb) * 42;
-      }
-      cellOcc[cell] = sumDiff / 25;
-    }
-    const sortedOcc = Array.from(cellOcc).sort((a, b) => b - a);
-    const medOcc = sortedOcc[40];
-    // 盤全体のわずかなカメラ揺れ(中央値)を引き、上位4〜8マスの平均から袖・手の侵入度を算出
-    let topSum = 0;
-    for (let k = 0; k < 6; k++) {
-      topSum += Math.max(0, sortedOcc[k] - medOcc);
-    }
-    sleeveVal = Math.max(0, (topSum / 6) - 1.35);
-
-    if (window._prevInvFeat && window._prevInvFeat.length === curInvFeat.length) {
-      let mSum = 0;
-      for (let i = 0; i < curInvFeat.length; i += 4) {
-        mSum += Math.abs(curInvFeat[i] - window._prevInvFeat[i]) + Math.abs(curInvFeat[i + 1] - window._prevInvFeat[i + 1]);
-      }
-      structMotion = (mSum / (curInvFeat.length / 4)) * 100;
-    }
-    window._prevInvFeat = curInvFeat;
-  }
-
-  const isSleeveOrHandIn = sleeveVal > 1.45 || structMotion > 2.4;
-  const isSleeveOrHandPresent = sleeveVal > 1.15 || structMotion > 1.5;
-
-  motionInfo.textContent = `袖(影無効):${sleeveVal.toFixed(2)} / 輪郭動:${structMotion.toFixed(2)} / 状態:${motionState}`;
-  threshInfo.textContent = `影を透過無視中 [袖0.0を3コマ維持で撮影]`;
-
-  if (motionState === "IDLE") {
-    if (isSleeveOrHandIn) {
-      motionState = "MOVING";
-      stableCount = 0;
-      occlusionHoldCount = 0;
-      phaseBadge.textContent = `✋ 手・袖を検知中 (袖:${sleeveVal.toFixed(2)})`;
-      phaseBadge.className = "phase-badge moving";
-    }
-  } else {
-    if (isSleeveOrHandPresent) {
-      stableCount = 0;
-      phaseBadge.textContent = `✋ 手・袖が抜けるのを待機中 (袖:${sleeveVal.toFixed(2)})`;
-    } else {
-      stableCount += 1;
-      const needFrames = 3;
-      phaseBadge.textContent = `⏳ 袖0キープ確認中 (${stableCount}/${needFrames})`;
-      if (stableCount >= needFrames) {
-        const snapWarped = curWarpedNow || warpPerspectiveTo900();
-        settledGray = new Float32Array(curGray);
-        if (snapWarped) {
-          moveQueue.push({ warpedRgba: new Uint8ClampedArray(snapWarped) });
-          processMoveQueue();
-        }
-        motionState = "IDLE";
-        stableCount = 0;
-        occlusionHoldCount = 0;
-        if (!isProcessingQueue) {
-          phaseBadge.textContent = "🟢監視中 (袖:0.00)";
-          phaseBadge.className = "phase-badge idle";
-        }
-      }
-    }
-  }
-  prevGray = curGray;
+      prevGray = curGray;
       }, SAMPLE_INTERVAL_MS);
     });
 
