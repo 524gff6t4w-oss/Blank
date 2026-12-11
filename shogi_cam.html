@@ -589,7 +589,11 @@
         if (!modelRes.ok) throw new Error("shogi_model.onnx HTTP " + modelRes.status);
         const modelBuf = await modelRes.arrayBuffer();
 
-        session = await createOrtSessionSafely(modelBuf, { executionProviders: ["wasm"] });
+        try {
+    session = await createOrtSessionSafely(modelBuf, { executionProviders: ["webgl", "wasm"] });
+  } catch (_eGpu) {
+    session = await createOrtSessionSafely(modelBuf, { executionProviders: ["wasm"] });
+  }
 
         statusBar.textContent = "✅ AIモデル準備完了！カメラ起動後、「角を自動検出」→「自動対局スタート」を押してください。";
         statusBar.style.borderLeftColor = "#4caf50";
@@ -1126,92 +1130,191 @@
     }
 
     let cachedTensorData = null;
-    let cachedTensorRgba = null;
-    let lastAiMs = 0;
+let cachedTensorRgba = null;
+let cachedGridProbs = null;
+let cachedInferRgba = null;
+let supportsDynamicBatch = null;
+let lastAiMs = 0;
+let lastAiBatchCount = 81;
 
-    function resetTensorCache() {
-      cachedTensorData = null;
-      cachedTensorRgba = null;
+function resetTensorCache() {
+  cachedTensorData = null;
+  cachedTensorRgba = null;
+  cachedGridProbs = null;
+  cachedInferRgba = null;
+}
+
+function logitsToGridRows(logits, numClasses, count) {
+  const rows = [];
+  for (let i = 0; i < count; i++) {
+    let maxLogit = -Infinity;
+    const base = i * numClasses;
+    for (let c = 0; c < numClasses; c++) {
+      if (logits[base + c] > maxLogit) maxLogit = logits[base + c];
     }
+    let sumExp = 0;
+    for (let c = 0; c < numClasses; c++) {
+      sumExp += Math.exp(logits[base + c] - maxLogit);
+    }
+    let bestCls = "empty", bestProb = -1;
+    const probDict = {};
+    for (let c = 0; c < numClasses; c++) {
+      const p = Math.exp(logits[base + c] - maxLogit) / sumExp;
+      probDict[classes[c]] = p;
+      if (p > bestProb) { bestProb = p; bestCls = classes[c]; }
+    }
+    rows.push({ bestCls, probs: probDict });
+  }
+  return rows;
+}
 
-    async function predictBoardProbs(warpedRgba) {
-      const t0 = performance.now();
-      const mean = [0.485, 0.456, 0.406], std = [0.229, 0.224, 0.225];
-      const planeSize = 128 * 128, cellStride = 3 * planeSize;
-      if (!cachedTensorData) {
-        cachedTensorData = new Float32Array(81 * cellStride);
+async function predictBoardProbs(warpedRgba) {
+  const t0 = performance.now();
+  const mean = [0.485, 0.456, 0.406], std = [0.229, 0.224, 0.225];
+  const planeSize = 128 * 128, cellStride = 3 * planeSize;
+  const numClasses = classes.length;
+
+  if (supportsDynamicBatch === null) {
+    try {
+      const probe = new ort.Tensor("float32", new Float32Array(cellStride), [1, 3, 128, 128]);
+      await session.run({ input: probe });
+      supportsDynamicBatch = true;
+    } catch (_eDyn) {
+      supportsDynamicBatch = false;
+    }
+  }
+
+  let targetIndices = [];
+  if (!cachedGridProbs || !cachedInferRgba || !supportsDynamicBatch) {
+    for (let i = 0; i < 81; i++) targetIndices.push(i);
+  } else {
+    const scores = new Float32Array(81);
+    for (let rIdx = 0; rIdx < 9; rIdx++) {
+      for (let cIdx = 0; cIdx < 9; cIdx++) {
+        const idx = rIdx * 9 + cIdx;
+        const y1 = rIdx * 100 + 14, y2 = (rIdx + 1) * 100 - 14;
+        const x1 = cIdx * 100 + 14, x2 = (cIdx + 1) * 100 - 14;
+        let diffSum = 0, cnt = 0;
+        for (let sy = y1; sy < y2; sy += 8) {
+          for (let sx = x1; sx < x2; sx += 8) {
+            const p = (sy * 900 + sx) * 4;
+            diffSum += Math.abs(warpedRgba[p] - cachedInferRgba[p])
+                     + Math.abs(warpedRgba[p + 1] - cachedInferRgba[p + 1])
+                     + Math.abs(warpedRgba[p + 2] - cachedInferRgba[p + 2]);
+            cnt++;
+          }
+        }
+        scores[idx] = cnt > 0 ? diffSum / (cnt * 3) : 0;
       }
+    }
+    const sorted = Array.from(scores).sort((a, b) => a - b);
+    const median = sorted[40];
+    const ranked = [];
+    for (let i = 0; i < 81; i++) {
+      ranked.push({ idx: i, net: Math.max(0, scores[i] - median) });
+    }
+    ranked.sort((a, b) => b.net - a.net);
 
-      let cellIdx = 0;
-      for (let rIdx = 0; rIdx < 9; rIdx++) {
-        for (let cIdx = 0; cIdx < 9; cIdx++) {
-          const y1 = Math.max(0, rIdx * 100 - 6), y2 = Math.min(900, (rIdx + 1) * 100 + 6);
-          const x1 = Math.max(0, cIdx * 100 - 6), x2 = Math.min(900, (cIdx + 1) * 100 + 6);
+    const bigChanges = ranked.filter(x => x.net > 6.5);
+    if (bigChanges.length >= 30) {
+      for (let i = 0; i < 81; i++) targetIndices.push(i);
+    } else {
+      const pickCount = Math.max(6, Math.min(14, bigChanges.length));
+      for (let k = 0; k < pickCount; k++) targetIndices.push(ranked[k].idx);
+    }
+  }
 
-          // 前回と同じ画素ならこのマスのテンソル変換をスキップ
-          let cellChanged = !cachedTensorRgba;
-          if (!cellChanged) {
-            for (let sy = y1 + 12; sy < y2 - 12 && !cellChanged; sy += 16) {
-              for (let sx = x1 + 12; sx < x2 - 12; sx += 16) {
-                const pIdx = (sy * 900 + sx) * 4;
-                if (
-                  Math.abs(warpedRgba[pIdx] - cachedTensorRgba[pIdx]) > 3 ||
-                  Math.abs(warpedRgba[pIdx + 1] - cachedTensorRgba[pIdx + 1]) > 3 ||
-                  Math.abs(warpedRgba[pIdx + 2] - cachedTensorRgba[pIdx + 2]) > 3
-                ) {
-                  cellChanged = true;
-                  break;
-                }
-              }
-            }
-          }
+  const batchN = targetIndices.length;
+  lastAiBatchCount = batchN;
 
-          if (cellChanged) {
-            const cw = x2 - x1, ch = y2 - y1, baseOffset = cellIdx * cellStride;
-            for (let ty = 0; ty < 128; ty++) {
-              const sy = Math.min(899, y1 + Math.floor((ty + 0.5) * ch / 128));
-              for (let tx = 0; tx < 128; tx++) {
-                const sx = Math.min(899, x1 + Math.floor((tx + 0.5) * cw / 128));
-                const pIdx = (sy * 900 + sx) * 4, pixOffset = ty * 128 + tx;
-                cachedTensorData[baseOffset + pixOffset] = (warpedRgba[pIdx] / 255.0 - mean[0]) / std[0];
-                cachedTensorData[baseOffset + planeSize + pixOffset] = (warpedRgba[pIdx + 1] / 255.0 - mean[1]) / std[1];
-                cachedTensorData[baseOffset + 2 * planeSize + pixOffset] = (warpedRgba[pIdx + 2] / 255.0 - mean[2]) / std[2];
-              }
-            }
-          }
-          cellIdx++;
+  if (batchN < 81 && supportsDynamicBatch && cachedGridProbs) {
+    const subTensorData = new Float32Array(batchN * cellStride);
+    for (let b = 0; b < batchN; b++) {
+      const cellIdx = targetIndices[b];
+      const rIdx = Math.floor(cellIdx / 9), cIdx = cellIdx % 9;
+      const y1 = Math.max(0, rIdx * 100 - 6), y2 = Math.min(900, (rIdx + 1) * 100 + 6);
+      const x1 = Math.max(0, cIdx * 100 - 6), x2 = Math.min(900, (cIdx + 1) * 100 + 6);
+      const cw = x2 - x1, ch = y2 - y1, baseOffset = b * cellStride;
+      for (let ty = 0; ty < 128; ty++) {
+        const sy = Math.min(899, y1 + Math.floor((ty + 0.5) * ch / 128));
+        for (let tx = 0; tx < 128; tx++) {
+          const sx = Math.min(899, x1 + Math.floor((tx + 0.5) * cw / 128));
+          const pIdx = (sy * 900 + sx) * 4, pixOffset = ty * 128 + tx;
+          subTensorData[baseOffset + pixOffset] = (warpedRgba[pIdx] / 255.0 - mean[0]) / std[0];
+          subTensorData[baseOffset + planeSize + pixOffset] = (warpedRgba[pIdx + 1] / 255.0 - mean[1]) / std[1];
+          subTensorData[baseOffset + 2 * planeSize + pixOffset] = (warpedRgba[pIdx + 2] / 255.0 - mean[2]) / std[2];
         }
       }
-      cachedTensorRgba = new Uint8ClampedArray(warpedRgba);
-
-      const inputTensor = new ort.Tensor("float32", cachedTensorData, [81, 3, 128, 128]);
-      const results = await session.run({ input: inputTensor });
-      const logits = results.output.data, numClasses = classes.length;
-      const grid = [];
-      for (let rIdx = 0; rIdx < 9; rIdx++) {
-        const row = [];
-        for (let cIdx = 0; cIdx < 9; cIdx++) {
-          const i = rIdx * 9 + cIdx;
-          let maxLogit = -Infinity;
-          for (let c = 0; c < numClasses; c++) if (logits[i * numClasses + c] > maxLogit) maxLogit = logits[i * numClasses + c];
-          let sumExp = 0;
-          for (let c = 0; c < numClasses; c++) sumExp += Math.exp(logits[i * numClasses + c] - maxLogit);
-          let bestCls = "empty", bestProb = -1;
-          const probDict = {};
-          for (let c = 0; c < numClasses; c++) {
-            const p = Math.exp(logits[i * numClasses + c] - maxLogit) / sumExp;
-            probDict[classes[c]] = p;
-            if (p > bestProb) { bestProb = p; bestCls = classes[c]; }
-          }
-          row.push({ bestCls, probs: probDict });
-        }
-        grid.push(row);
-      }
-      lastAiMs = performance.now() - t0;
-      return grid;
     }
+    const subTensor = new ort.Tensor("float32", subTensorData, [batchN, 3, 128, 128]);
+    const results = await session.run({ input: subTensor });
+    const updatedRows = logitsToGridRows(results.output.data, numClasses, batchN);
+    const nextGrid = cachedGridProbs.map(row => row.slice());
+    for (let b = 0; b < batchN; b++) {
+      const cellIdx = targetIndices[b];
+      nextGrid[Math.floor(cellIdx / 9)][cellIdx % 9] = updatedRows[b];
+    }
+    cachedGridProbs = nextGrid;
+    cachedInferRgba = new Uint8ClampedArray(warpedRgba);
+    lastAiMs = performance.now() - t0;
+    return nextGrid;
+  }
 
-    function computeRawCellDiffs(befRgba, aftRgba) {
+  if (!cachedTensorData) {
+    cachedTensorData = new Float32Array(81 * cellStride);
+  }
+  let cellIdx = 0;
+  for (let rIdx = 0; rIdx < 9; rIdx++) {
+    for (let cIdx = 0; cIdx < 9; cIdx++) {
+      const y1 = Math.max(0, rIdx * 100 - 6), y2 = Math.min(900, (rIdx + 1) * 100 + 6);
+      const x1 = Math.max(0, cIdx * 100 - 6), x2 = Math.min(900, (cIdx + 1) * 100 + 6);
+      let cellChanged = !cachedTensorRgba;
+      if (!cellChanged) {
+        for (let sy = y1 + 12; sy < y2 - 12 && !cellChanged; sy += 16) {
+          for (let sx = x1 + 12; sx < x2 - 12; sx += 16) {
+            const pIdx = (sy * 900 + sx) * 4;
+            if (
+              Math.abs(warpedRgba[pIdx] - cachedTensorRgba[pIdx]) > 12 ||
+              Math.abs(warpedRgba[pIdx + 1] - cachedTensorRgba[pIdx + 1]) > 12 ||
+              Math.abs(warpedRgba[pIdx + 2] - cachedTensorRgba[pIdx + 2]) > 12
+            ) {
+              cellChanged = true;
+              break;
+            }
+          }
+        }
+      }
+      if (cellChanged) {
+        const cw = x2 - x1, ch = y2 - y1, baseOffset = cellIdx * cellStride;
+        for (let ty = 0; ty < 128; ty++) {
+          const sy = Math.min(899, y1 + Math.floor((ty + 0.5) * ch / 128));
+          for (let tx = 0; tx < 128; tx++) {
+            const sx = Math.min(899, x1 + Math.floor((tx + 0.5) * cw / 128));
+            const pIdx = (sy * 900 + sx) * 4, pixOffset = ty * 128 + tx;
+            cachedTensorData[baseOffset + pixOffset] = (warpedRgba[pIdx] / 255.0 - mean[0]) / std[0];
+            cachedTensorData[baseOffset + planeSize + pixOffset] = (warpedRgba[pIdx + 1] / 255.0 - mean[1]) / std[1];
+            cachedTensorData[baseOffset + 2 * planeSize + pixOffset] = (warpedRgba[pIdx + 2] / 255.0 - mean[2]) / std[2];
+          }
+        }
+      }
+      cellIdx++;
+    }
+  }
+  cachedTensorRgba = new Uint8ClampedArray(warpedRgba);
+  const inputTensor = new ort.Tensor("float32", cachedTensorData, [81, 3, 128, 128]);
+  const results = await session.run({ input: inputTensor });
+  const flatRows = logitsToGridRows(results.output.data, numClasses, 81);
+  const grid = [];
+  for (let rIdx = 0; rIdx < 9; rIdx++) {
+    grid.push(flatRows.slice(rIdx * 9, (rIdx + 1) * 9));
+  }
+  cachedGridProbs = grid;
+  cachedInferRgba = new Uint8ClampedArray(warpedRgba);
+  lastAiMs = performance.now() - t0;
+  return grid;
+}
+
+function computeRawCellDiffs(befRgba, aftRgba) {
       const fBef = extractNormalizedGray180(befRgba);
       const fAft = extractNormalizedGray180(aftRgba);
       const rawDiffs = new Float32Array(81);
@@ -1659,7 +1762,7 @@ async function recordMoveFromWarped(warpedRgba, requireStrictEvidence = false, i
         settledGray = extractNormalizedGray180(warpedRgba);
         prevGray = new Float32Array(settledGray);
         renderGameUI();
-        statusBar.textContent = `✅ ${gameState.moveCount}手目 記録完了：${moveJp} ｜ 次は【${gameState.turn === "sente" ? "▲先手番" : "▽後手番"}】指してOK`;
+        statusBar.textContent = `✅ ${gameState.moveCount}手目 記録完了：${moveJp} ｜ 次は【${gameState.turn === "sente" ? "▲先手番" : "▽後手番"}】指してOK (${lastAiBatchCount}マス/${Math.round(lastAiMs)}ms)`;
         return true;
       }
 
