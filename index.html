@@ -1464,8 +1464,7 @@
 async function recordMoveFromWarped(warpedRgba, requireStrictEvidence = false, ignorePixelGate = false) {
       if (!prevWarpedRgba) return false;
       const probsAfter = await predictBoardProbs(warpedRgba);
-  let probsRot180=null;const _needRot180=typeof legalMoves!=="undefined"&&legalMoves.some(m=>{if(m.type==="drop"||!m.to)return false;const dR=m.to[1]-1,dC=9-m.to[0];const pc=gameState.board[dR]&&gameState.board[dR][dC];return pc&&pc.owner!==gameState.turn&&pc.piece===m.piece;});if(_needRot180){try{const _fn=window._rot180||window._rotateWarped180;const _r=_fn?_fn(warpedRgba):null;if(_r)probsRot180=await predictBoardProbs(_r);}catch(e){}}
-      const rawDiffs = computeRawCellDiffs(prevWarpedRgba, warpedRgba);
+  const rawDiffs = computeRawCellDiffs(prevWarpedRgba, warpedRgba);
       const sortedDiffs = Array.from(rawDiffs).sort((a, b) => a - b);
       const medDiff = sortedDiffs[40];
 
@@ -1601,7 +1600,7 @@ async function recordMoveFromWarped(warpedRgba, requireStrictEvidence = false, i
           scored.push({ move: m, ...ev });
         }
       }
-      if(probsRot180){for(const c of scored){const m=c.move;if(!m||!m.to)continue;const dR=m.to[1]-1,dC=9-m.to[0];const ld=(m.type!=="drop"&&m.promote)?({pawn:"pro_pawn",lance:"pro_lance",knight:"pro_knight",silver:"pro_silver",bishop:"horse",rook:"dragon"}[m.piece]||m.piece):m.piece;const pU=(probsAfter[dR]&&probsAfter[dR][dC]&&probsAfter[dR][dC].probs[ld])||0;const pD=(probsRot180[8-dR]&&probsRot180[8-dR][8-dC]&&probsRot180[8-dR][8-dC].probs[ld])||0;if(Math.max(pU,pD)>=0.20){const sD=gameState.turn==="sente"?pU:pD,oD=gameState.turn==="sente"?pD:pU,df=sD-oD;const pc=gameState.board[dR]&&gameState.board[dR][dC];if(pc&&pc.owner!==gameState.turn&&pc.piece===m.piece&&df<-0.05)c.score-=1.25;else if(df>0.08)c.score+=Math.min(0.45,df*0.65);else if(df<-0.10)c.score+=df*1.15;}}}scored.sort((a,b)=>b.score-a.score);
+      scored.sort((a, b) => b.score - a.score);
   if (scored.length === 0 && typeof maxCellDiff !== "undefined" && maxCellDiff >= 1.2) {
     for (const m of legalMoves) {
       const nextBoard = applyMoveOnTempBoard(gameState.board, m, gameState.turn);
@@ -1624,7 +1623,7 @@ async function recordMoveFromWarped(warpedRgba, requireStrictEvidence = false, i
         if (ev.score > -0.15) scored.push({ move: m, ...ev });
       }
     }
-    if(probsRot180){for(const c of scored){const m=c.move;if(!m||!m.to)continue;const dR=m.to[1]-1,dC=9-m.to[0];const ld=(m.type!=="drop"&&m.promote)?({pawn:"pro_pawn",lance:"pro_lance",knight:"pro_knight",silver:"pro_silver",bishop:"horse",rook:"dragon"}[m.piece]||m.piece):m.piece;const pU=(probsAfter[dR]&&probsAfter[dR][dC]&&probsAfter[dR][dC].probs[ld])||0;const pD=(probsRot180[8-dR]&&probsRot180[8-dR][8-dC]&&probsRot180[8-dR][8-dC].probs[ld])||0;if(Math.max(pU,pD)>=0.20){const sD=gameState.turn==="sente"?pU:pD,oD=gameState.turn==="sente"?pD:pU,df=sD-oD;const pc=gameState.board[dR]&&gameState.board[dR][dC];if(pc&&pc.owner!==gameState.turn&&pc.piece===m.piece&&df<-0.05)c.score-=1.25;else if(df>0.08)c.score+=Math.min(0.45,df*0.65);else if(df<-0.10)c.score+=df*1.15;}}}scored.sort((a,b)=>b.score-a.score);
+    scored.sort((a, b) => b.score - a.score);
   }
 
       if (scored.length === 0) {
@@ -1660,11 +1659,70 @@ async function recordMoveFromWarped(warpedRgba, requireStrictEvidence = false, i
         settledGray = extractNormalizedGray180(warpedRgba);
         prevGray = new Float32Array(settledGray);
         renderGameUI();
-        const _nt=gameState.turn==="sente"?"▲先手番":"▽後手番";statusBar.textContent=`✅ ${gameState.moveCount}手目 記録完了：${moveJp} ｜ 次は【${_nt}】指してOK`;
+        statusBar.textContent = `✅ ${gameState.moveCount}手目 記録完了：${moveJp} ｜ 次は【${gameState.turn === "sente" ? "▲先手番" : "▽後手番"}】指してOK`;
         return true;
       }
 
-      
+      if (false && requireStrictEvidence) {
+    const nextTurn = gameState.turn === "sente" ? "gote" : "sente";
+        const topMoves1 = legalMoves
+          .filter(m => ignorePixelGate || rawDiffs[(m.to[1] - 1) * 9 + (9 - m.to[0])] >= 3.2)
+          .slice(0, 28);
+
+        let bestPair = null; /* single-move strict mode */
+        let bestPairScore = -Infinity;
+        let bestPairGain = 0;
+
+        for (const m1 of topMoves1) {
+          if (typeof rawDiffs !== "undefined" && rawDiffs && !ignorePixelGate && rawDiffs[(m1.to[1] - 1) * 9 + (9 - m1.to[0])] < 1.6) continue;
+          const b1 = applyMoveOnTempBoard(gameState.board, m1, gameState.turn);
+          const h1 = { sente: [...gameState.hands.sente], gote: [...gameState.hands.gote] };
+          if (m1.type === "drop") {
+            const idx = h1[gameState.turn].indexOf(m1.piece);
+            if (idx !== -1) h1[gameState.turn].splice(idx, 1);
+          } else {
+            const cap1 = gameState.board[m1.to[1] - 1][9 - m1.to[0]];
+            if (cap1) h1[gameState.turn].push(cap1.piece);
+          }
+
+          const moves2 = generateLegalMovesForTurn(b1, h1, nextTurn);
+          for (const m2 of moves2) {
+            const d2Idx = (m2.to[1] - 1) * 9 + (9 - m2.to[0]);
+            if (!ignorePixelGate && rawDiffs[d2Idx] < 2.8) continue;
+            if (typeof rawDiffs !== "undefined" && rawDiffs && !ignorePixelGate && rawDiffs[(m2.to[1] - 1) * 9 + (9 - m2.to[0])] < 1.6) continue;
+              const b2 = applyMoveOnTempBoard(b1, m2, nextTurn);
+            const changedSet = new Set([
+              ...(m1.type === "move" ? [(m1.from[1] - 1) * 9 + (9 - m1.from[0])] : []),
+              (m1.to[1] - 1) * 9 + (9 - m1.to[0]),
+              ...(m2.type === "move" ? [(m2.from[1] - 1) * 9 + (9 - m2.from[0])] : []),
+              d2Idx
+            ]);
+            const ev2 = evaluateCandidateBoard(b2, Array.from(changedSet), probsAfter, llStay, rawDiffs, medDiff);
+            if (ev2.llGain > 2.0 && ev2.score > bestPairScore) {
+              bestPairScore = ev2.score;
+              bestPairGain = ev2.llGain;
+              bestPair = [m1, m2];
+            }
+          }
+        }
+
+        if (bestPair && bestPairScore > 2.4) {
+          if (historyStack.length > 40) historyStack.shift();
+    historyStack.push({
+            gameState: JSON.parse(JSON.stringify(gameState)),
+            prevWarpedRgba: new Uint8ClampedArray(prevWarpedRgba),
+            prevProbs,
+            settledGray: settledGray ? new Float32Array(settledGray) : null
+          });
+          const jp1 = applyMoveToState(bestPair[0], warpedRgba, probsAfter);
+          const jp2 = applyMoveToState(bestPair[1], warpedRgba, probsAfter);
+          settledGray = extractNormalizedGray180(warpedRgba);
+          prevGray = new Float32Array(settledGray);
+          renderGameUI();
+          statusBar.textContent = `⚡ 早指し2手連続記録：${jp1} → ${jp2} (尤度:+${bestPairGain.toFixed(1)})`;
+          return true;
+        }
+      }
       return false;
     }
 
@@ -1971,44 +2029,25 @@ async function recordMoveFromWarped(warpedRgba, requireStrictEvidence = false, i
     });
 
     async function processMoveQueue() {
-      if (isProcessingQueue) return;
-      isProcessingQueue = true;
-      try {
-        while (moveQueue.length > 0 && isAutoRecording) {
-          const item = moveQueue.length > 1 ? moveQueue.splice(0, moveQueue.length).pop() : moveQueue.shift();
-          phaseBadge.textContent = "🧠 81マス照合中...";
-          phaseBadge.className = "phase-badge analyzing";
-          const ok = await recordMoveFromWarped(item.warpedRgba, true, false);
-          if (!ok) {
-            if (moveQueue.length === 0 && prevWarpedRgba) {
-              settledGray = extractNormalizedGray180(prevWarpedRgba);
-              prevGray = new Float32Array(settledGray);
-            }
-        const detail = window._lastRejectDetail ? " [" + window._lastRejectDetail + "]" : "";
-        statusBar.textContent = "ℹ️ スキップ" + detail + (item._isRetry ? "（再照合後も一致なし）" : "（0.35秒後に再照合...）");
-        if ((item._retryCount || 0) < 2 && moveQueue.length === 0) {
-          setTimeout(() => {
-            try {
-              if (typeof isAutoRecording !== "undefined" && isAutoRecording && typeof warpPerspectiveTo900 === "function") {
-                const retryWarped = warpPerspectiveTo900();
-                if (retryWarped) {
-                  moveQueue.push({ warpedRgba: retryWarped, _retryCount: (item._retryCount || 0) + 1 });
-                  processMoveQueue();
-                }
-              }
-            } catch (e) {}
-          }, 180);
-        }
-          }
-        }
-      } finally {
-        isProcessingQueue = false;
-        if (isAutoRecording && motionState === "IDLE") {
-          phaseBadge.textContent = "👁 監視中（1手指してください）";
-          phaseBadge.className = "phase-badge idle";
-        }
+  if (isProcessingQueue) return;
+  isProcessingQueue = true;
+  try {
+    while (moveQueue.length > 0) {
+      const item = moveQueue.shift();
+      await recordMoveFromWarped(item.warpedRgba, item);
+      if (statusBar.textContent && statusBar.textContent.includes('解析中')) {
+        const t = gameState.turn === 'sente' ? '▲先手番' : '▽後手番';
+        statusBar.textContent = '⚠️ 待機中 ｜ 現在は【' + t + '】指してOK';
       }
     }
+  } catch (e) {
+    console.error(e);
+    const t = gameState.turn === 'sente' ? '▲先手番' : '▽後手番';
+    statusBar.textContent = '⚠️ 復帰 ｜ 現在は【' + t + '】指してOK';
+  } finally {
+    isProcessingQueue = false;
+  }
+}
 
     async function initializeSessionBoard() {
       const warpedRgba = warpPerspectiveTo900();
@@ -2772,6 +2811,7 @@ async function recordMoveFromWarped(warpedRgba, requireStrictEvidence = false, i
       }
       return await ort.InferenceSession.create(modelInput, { executionProviders: ["wasm"] });
     }
+
 
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {
