@@ -3121,5 +3121,92 @@ window.replaceLastDropPiece = function(newPiece) {
 
 </script>
 <!-- DOJO_END -->
+<!-- HELP_UI_START -->
+<style>
+  #helpOpenBtn {
+    position: fixed; top: 8px; right: 10px; z-index: 8500;
+    padding: 6px 12px; border: none; border-radius: 999px;
+    background: #2563eb; color: #fff; font-size: 13px;
+    font-weight: 700; cursor: pointer;
+    box-shadow: 0 2px 6px rgba(0,0,0,0.25);
+  }
+  #helpModal {
+    display: none; position: fixed; inset: 0; z-index: 9999;
+    background: rgba(15, 23, 42, 0.72);
+    align-items: center; justify-content: center; padding: 14px;
+  }
+  #helpCard {
+    background: #ffffff; color: #1e293b; width: 100%;
+    max-width: 540px; max-height: 86vh; overflow-y: auto;
+    border-radius: 16px; padding: 18px 20px;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.35);
+    font-size: 14px; line-height: 1.65;
+  }
+  #helpCard h2 {
+    margin: 0 0 10px; font-size: 18px; color: #0f172a;
+    border-bottom: 2px solid #e2e8f0; padding-bottom: 8px;
+  }
+  #helpCard h3 {
+    margin: 14px 0 6px; font-size: 15px; color: #1d4ed8;
+  }
+  #helpCard ol, #helpCard ul {
+    margin: 4px 0 8px; padding-left: 20px;
+  }
+  #helpCard li { margin-bottom: 5px; }
+  .help-badge {
+    display: inline-block; padding: 1px 7px; border-radius: 6px;
+    background: #eff6ff; color: #1d4ed8; font-weight: 700;
+    font-size: 12px;
+  }
+  #helpCloseBtn {
+    width: 100%; margin-top: 14px; padding: 11px;
+    border: none; border-radius: 10px; background: #0f172a;
+    color: #fff; font-size: 15px; font-weight: 700; cursor: pointer;
+  }
+</style>
+<button id="helpOpenBtn" type="button">📖 使い方</button>
+<div id="helpModal" role="dialog" aria-modal="true">
+  <div id="helpCard">
+    <h2>📖 将棋AI自動棋譜カメラの使い方</h2>
+    <h3>① 対局前の準備（4ステップ）</h3>
+    <ol>
+      <li><span class="help-badge">カメラ起動</span> 盤全体が真上から映る位置に固定して押します。</li>
+      <li><span class="help-badge">角を自動検出</span> 盤の4隅に緑枠を合わせます（ズレる場合は盤の4隅を直接タップして調整）。</li>
+      <li><span class="help-badge">先手位置の確認</span> 画面の上側・下側のどちらが「先手（▲）」かを選びます。</li>
+      <li><span class="help-badge">自動対局スタート</span> 初期配置に駒を並べて押すと監視が始まります。</li>
+    </ol>
+    <h3>② 対局中の指し方と合図</h3>
+    <ul>
+      <li><strong>手をしっかり引く：</strong> 駒を動かしたら、盤の上から手と袖を完全に引いてください。</li>
+      <li><strong>撮影の合図：</strong> 手が抜けると「ピッ」と鳴り、ステータス欄に<strong>「📸 撮影OK！次は【▽後手番】指してOK」</strong>と出ます。AI解析の完了を待たずに次の手を指せます。</li>
+      <li><strong>記録完了の表示：</strong> 解析が終わると<strong>「✅ ○手目 記録完了：▲７六歩 ｜ 次は【▽後手番】指してOK」</strong>に切り替わります。</li>
+    </ul>
+    <h3>③ 誤記録されたとき・別の盤を使うとき</h3>
+    <ul>
+      <li><strong>間違った手が記録された：</strong> 「1手戻す」を押してから、盤上の駒を正しい位置に直してください。</li>
+      <li><strong>持ち駒を打つとき：</strong> 駒の文字が読める向きで、マスの枠内にまっすぐ置いてください。</li>
+      <li><strong>別の盤・駒を使うとき：</strong> 場所や盤を変えたら、必ず「角を自動検出」で4隅を合わせ直してからスタートしてください。</li>
+    </ul>
+    <button id="helpCloseBtn" type="button">閉じる（対局画面へ戻る）</button>
+  </div>
+</div>
+<script>
+(function() {
+  const btn = document.getElementById("helpOpenBtn");
+  const modal = document.getElementById("helpModal");
+  const closeBtn = document.getElementById("helpCloseBtn");
+  if (!btn || !modal) return;
+  const anchor = document.getElementById("btnUndo") || document.getElementById("btnStartAuto");
+  if (anchor && anchor.parentElement) {
+    btn.style.position = "static";
+    btn.style.marginLeft = "6px";
+    anchor.parentElement.appendChild(btn);
+  }
+  btn.addEventListener("click", function() { modal.style.display = "flex"; });
+  if (closeBtn) closeBtn.addEventListener("click", function() { modal.style.display = "none"; });
+  modal.addEventListener("click", function(e) { if (e.target === modal) modal.style.display = "none"; });
+})();
+</script>
+<!-- HELP_UI_END -->
 </body>
 </html>
