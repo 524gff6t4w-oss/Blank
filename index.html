@@ -1192,8 +1192,8 @@ async function predictBoardProbs(warpedRgba) {
     for (let rIdx = 0; rIdx < 9; rIdx++) {
       for (let cIdx = 0; cIdx < 9; cIdx++) {
         const idx = rIdx * 9 + cIdx;
-        const y1 = rIdx * 100 + 14, y2 = (rIdx + 1) * 100 - 14;
-        const x1 = cIdx * 100 + 14, x2 = (cIdx + 1) * 100 - 14;
+        const y1 = rIdx * 100 + 18, y2 = (rIdx + 1) * 100 - 18;
+            const x1 = cIdx * 100 + 18, x2 = (cIdx + 1) * 100 - 18;
         let diffSum = 0, cnt = 0;
         for (let sy = y1; sy < y2; sy += 8) {
           for (let sx = x1; sx < x2; sx += 8) {
@@ -1216,11 +1216,10 @@ async function predictBoardProbs(warpedRgba) {
     ranked.sort((a, b) => b.net - a.net);
 
     const bigChanges = ranked.filter(x => x.net > 6.5);
-    if (bigChanges.length >= 30) {
+    if (bigChanges.length >= 24) {
       for (let i = 0; i < 81; i++) targetIndices.push(i);
     } else {
-      const pickCount = Math.max(6, Math.min(14, bigChanges.length));
-      for (let k = 0; k < pickCount; k++) targetIndices.push(ranked[k].idx);
+      for (let k = 0; k < 16; k++) targetIndices.push(ranked[k].idx);
     }
   }
 
@@ -1564,6 +1563,61 @@ function computeRawCellDiffs(befRgba, aftRgba) {
     }
 
     window._playSnapBeep=function(){try{const A=window.AudioContext||window.webkitAudioContext;if(!A)return;if(!window._ac)window._ac=new A();if(window._ac.state==="suspended")window._ac.resume();const o=window._ac.createOscillator(),g=window._ac.createGain();o.type="sine";o.frequency.setValueAtTime(980,window._ac.currentTime);g.gain.setValueAtTime(0.1,window._ac.currentTime);g.gain.exponentialRampToValueAtTime(0.001,window._ac.currentTime+0.075);o.connect(g);g.connect(window._ac.destination);o.start();o.stop(window._ac.currentTime+0.08);}catch(e){}};window._rot180=function(r){if(!r||r.length<3240000)return null;const o=new Uint8ClampedArray(r.length);for(let p=0;p<810000;p++){const s=p*4,d=(809999-p)*4;o[d]=r[s];o[d+1]=r[s+1];o[d+2]=r[s+2];o[d+3]=r[s+3];}return o;};
+
+window._refineCandidatesWithVisualDiff = function(scored, prevRgba, curRgba, probsAfter, gameState) {
+  if (!scored || !scored.length || !prevRgba || !curRgba) return;
+  const cellVis = new Float32Array(81);
+  for (let r = 0; r < 9; r++) {
+    for (let c = 0; c < 9; c++) {
+      const y1 = r * 100 + 18, y2 = (r + 1) * 100 - 18;
+      const x1 = c * 100 + 18, x2 = (c + 1) * 100 - 18;
+      let sum = 0, cnt = 0;
+      for (let sy = y1; sy < y2; sy += 6) {
+        for (let sx = x1; sx < x2; sx += 6) {
+          const p = (sy * 900 + sx) * 4;
+          sum += Math.abs(curRgba[p] - prevRgba[p])
+               + Math.abs(curRgba[p + 1] - prevRgba[p + 1])
+               + Math.abs(curRgba[p + 2] - prevRgba[p + 2]);
+          cnt++;
+        }
+      }
+      cellVis[r * 9 + c] = cnt > 0 ? sum / (cnt * 3) : 0;
+    }
+  }
+  const sorted = Array.from(cellVis).sort((a, b) => a - b);
+  const med = sorted[40];
+  const netVis = new Float32Array(81);
+  let maxVis = 0;
+  for (let i = 0; i < 81; i++) {
+    netVis[i] = Math.max(0, cellVis[i] - med);
+    if (netVis[i] > maxVis) maxVis = netVis[i];
+  }
+
+  for (const cand of scored) {
+    const m = cand.move;
+    if (!m || !m.to) continue;
+    const dR = m.to[1] - 1, dC = 9 - m.to[0];
+    const dstIdx = dR * 9 + dC;
+    const dstVis = netVis[dstIdx];
+
+    if (maxVis > 6.5) {
+      if (dstVis < maxVis * 0.28) {
+        cand.score -= 1.55;
+      } else if (dstVis >= maxVis * 0.65) {
+        cand.score += 0.60;
+      }
+    }
+
+    if (m.type === "drop") {
+      const wasEmpty = !(gameState.board[dR] && gameState.board[dR][dC]);
+      const emptyAfter = (probsAfter[dR] && probsAfter[dR][dC] && probsAfter[dR][dC].probs.empty) || 0;
+      if (wasEmpty && emptyAfter < 0.45 && dstVis > 5.0) {
+        cand.score += 0.85;
+      }
+    }
+  }
+};
+
 async function recordMoveFromWarped(warpedRgba, requireStrictEvidence = false, ignorePixelGate = false) {
       if (!prevWarpedRgba) return false;
       const probsAfter = await predictBoardProbs(warpedRgba);
@@ -1703,7 +1757,8 @@ async function recordMoveFromWarped(warpedRgba, requireStrictEvidence = false, i
           scored.push({ move: m, ...ev });
         }
       }
-      scored.sort((a, b) => b.score - a.score);
+      if (window._refineCandidatesWithVisualDiff) window._refineCandidatesWithVisualDiff(scored, prevWarpedRgba, warpedRgba, probsAfter, gameState);
+  scored.sort((a, b) => b.score - a.score);
   if (scored.length === 0 && typeof maxCellDiff !== "undefined" && maxCellDiff >= 1.2) {
     for (const m of legalMoves) {
       const nextBoard = applyMoveOnTempBoard(gameState.board, m, gameState.turn);
@@ -1726,7 +1781,8 @@ async function recordMoveFromWarped(warpedRgba, requireStrictEvidence = false, i
         if (ev.score > -0.15) scored.push({ move: m, ...ev });
       }
     }
-    scored.sort((a, b) => b.score - a.score);
+    if (window._refineCandidatesWithVisualDiff) window._refineCandidatesWithVisualDiff(scored, prevWarpedRgba, warpedRgba, probsAfter, gameState);
+  scored.sort((a, b) => b.score - a.score);
   }
 
       if (scored.length === 0) {
@@ -2335,7 +2391,8 @@ async function recordMoveFromWarped(warpedRgba, requireStrictEvidence = false, i
         const medOcc = sortedOcc[40];
         // 1〜2手分の駒ズレ(上位2〜4マス)では反応せず、5マス以上覆う手・袖だけを検知
         const multiCellCover = (sortedOcc[4] + sortedOcc[5]) * 0.5 - medOcc;
-        sleeveVal = Math.max(0, multiCellCover - 1.15);
+    const singleCellChange = Math.max(0, sortedOcc[0] - medOcc - 1.35);
+    sleeveVal = Math.max(0, Math.max(multiCellCover - 1.15, singleCellChange));
 
         if (window._prevInvFeat && window._prevInvFeat.length === curInvFeat.length) {
           let mSum = 0;
