@@ -1461,119 +1461,17 @@
     }
 
     
-// === 4-Fixes: Piece Orientation, Instant Snap Sign & Beep ===
-window._beepEnabled = true;
-window._playSnapBeep = function() {
-  if (!window._beepEnabled) return;
-  try {
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return;
-    if (!window._audioCtx) window._audioCtx = new AC();
-    if (window._audioCtx.state === "suspended") window._audioCtx.resume();
-    const osc = window._audioCtx.createOscillator();
-    const gain = window._audioCtx.createGain();
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(980, window._audioCtx.currentTime);
-    gain.gain.setValueAtTime(0.12, window._audioCtx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, window._audioCtx.currentTime + 0.08);
-    osc.connect(gain);
-    gain.connect(window._audioCtx.destination);
-    osc.start();
-    osc.stop(window._audioCtx.currentTime + 0.085);
-  } catch (e) {}
-};
-
-window._updateTurnSignBanner = function(state, text) {
-  let bar = document.getElementById("turnSignBanner");
-  if (!bar) {
-    bar = document.createElement("div");
-    bar.id = "turnSignBanner";
-    bar.style.cssText = "position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:9999;padding:10px 20px;border-radius:999px;font-weight:800;font-size:16px;box-shadow:0 4px 14px rgba(0,0,0,0.35);display:flex;align-items:center;gap:12px;transition:background 0.15s,transform 0.1s;white-space:nowrap;";
-    const label = document.createElement("span");
-    label.id = "turnSignText";
-    const muteBtn = document.createElement("button");
-    muteBtn.id = "turnSignMuteBtn";
-    muteBtn.type = "button";
-    muteBtn.textContent = "🔊音ON";
-    muteBtn.style.cssText = "border:none;border-radius:999px;padding:4px 10px;font-size:12px;font-weight:700;background:rgba(255,255,255,0.25);color:#fff;cursor:pointer;";
-    muteBtn.onclick = function(e) {
-      e.stopPropagation();
-      window._beepEnabled = !window._beepEnabled;
-      muteBtn.textContent = window._beepEnabled ? "🔊音ON" : "🔇音OFF";
-      if (window._beepEnabled) window._playSnapBeep();
-    };
-    bar.appendChild(label);
-    bar.appendChild(muteBtn);
-    document.body.appendChild(bar);
-  }
-  const lbl = document.getElementById("turnSignText");
-  if (lbl) lbl.textContent = text;
-  if (state === "OK") {
-    bar.style.background = "#16a34a";
-    bar.style.color = "#ffffff";
-  } else if (state === "WAIT") {
-    bar.style.background = "#d97706";
-    bar.style.color = "#ffffff";
-  } else {
-    bar.style.background = "#334155";
-    bar.style.color = "#ffffff";
-  }
-};
-
-// 900x900盤面画像から81マスの駒の向き(+1:先手向き▲, -1:後手向き▽)を算出
-window._computePieceOrientations = function(rgba) {
-  const out = new Float32Array(81);
-  if (!rgba || rgba.length < 900 * 900 * 4) return out;
-  for (let r = 0; r < 9; r++) {
-    for (let c = 0; c < 9; c++) {
-      const y0 = r * 100;
-      const x0 = c * 100;
-      // マス四隅の木目基準色を取得
-      let bgR = 0, bgG = 0, bgB = 0, bgN = 0;
-      const corners = [[12, 12], [12, 87], [87, 12], [87, 87]];
-      for (const [dy, dx] of corners) {
-        const p = ((y0 + dy) * 900 + (x0 + dx)) * 4;
-        bgR += rgba[p]; bgG += rgba[p + 1]; bgB += rgba[p + 2]; bgN++;
-      }
-      bgR /= bgN; bgG /= bgN; bgB /= bgN;
-
-      // 上半分(y:20..45)と下半分(y:55..80)で駒本体(木目と色が異なるピクセル)の横幅平均を比較
-      let topWidthSum = 0, topRows = 0;
-      for (let dy = 20; dy <= 45; dy += 2) {
-        let minX = 99, maxX = -1;
-        for (let dx = 18; dx <= 82; dx += 2) {
-          const p = ((y0 + dy) * 900 + (x0 + dx)) * 4;
-          const dist = Math.abs(rgba[p] - bgR) + Math.abs(rgba[p + 1] - bgG) + Math.abs(rgba[p + 2] - bgB);
-          if (dist > 48) {
-            if (dx < minX) minX = dx;
-            if (dx > maxX) maxX = dx;
-          }
-        }
-        if (maxX > minX) { topWidthSum += (maxX - minX); topRows++; }
-      }
-
-      let botWidthSum = 0, botRows = 0;
-      for (let dy = 55; dy <= 80; dy += 2) {
-        let minX = 99, maxX = -1;
-        for (let dx = 18; dx <= 82; dx += 2) {
-          const p = ((y0 + dy) * 900 + (x0 + dx)) * 4;
-          const dist = Math.abs(rgba[p] - bgR) + Math.abs(rgba[p + 1] - bgG) + Math.abs(rgba[p + 2] - bgB);
-          if (dist > 48) {
-            if (dx < minX) minX = dx;
-            if (dx > maxX) maxX = dx;
-          }
-        }
-        if (maxX > minX) { botWidthSum += (maxX - minX); botRows++; }
-      }
-
-      if (topRows >= 3 && botRows >= 3) {
-        const avgTop = topWidthSum / topRows;
-        const avgBot = botWidthSum / botRows;
-        const denom = Math.max(12, (avgTop + avgBot) * 0.5);
-        // 下が広ければ正(先手▲)、上が広ければ負(後手▽)
-        out[r * 9 + c] = Math.max(-1, Math.min(1, ((avgBot - avgTop) / denom) * 2.4));
-      }
-    }
+window._rotateWarped180 = function(rgba) {
+  if (!rgba || rgba.length < 900 * 900 * 4) return null;
+  const out = new Uint8ClampedArray(rgba.length);
+  const totalPx = 900 * 900;
+  for (let p = 0; p < totalPx; p++) {
+    const src = p * 4;
+    const dst = (totalPx - 1 - p) * 4;
+    out[dst] = rgba[src];
+    out[dst + 1] = rgba[src + 1];
+    out[dst + 2] = rgba[src + 2];
+    out[dst + 3] = rgba[src + 3];
   }
   return out;
 };
@@ -1581,7 +1479,33 @@ window._computePieceOrientations = function(rgba) {
 async function recordMoveFromWarped(warpedRgba, requireStrictEvidence = false, ignorePixelGate = false) {
       if (!prevWarpedRgba) return false;
       const probsAfter = await predictBoardProbs(warpedRgba);
-  const orientAfter = window._computePieceOrientations(warpedRgba);
+  let probsRot180 = null;
+  try {
+    const rot180Rgba = window._rotateWarped180 ? window._rotateWarped180(warpedRgba) : null;
+    if (rot180Rgba) probsRot180 = await predictBoardProbs(rot180Rgba);
+  } catch (e) {}
+  const applyOrientationScore = (m, ev) => {
+    if (!probsRot180 || !m || !m.to) return;
+    const dR = m.to[1] - 1, dC = 9 - m.to[0];
+    const landed = (m.type !== "drop" && m.promote)
+      ? ({ pawn: "pro_pawn", lance: "pro_lance", knight: "pro_knight", silver: "pro_silver", bishop: "horse", rook: "dragon" }[m.piece] || m.piece)
+      : m.piece;
+    const pUp = (probsAfter[dR] && probsAfter[dR][dC] && probsAfter[dR][dC].probs[landed]) || 0;
+    const pDown = (probsRot180[8 - dR] && probsRot180[8 - dR][8 - dC] && probsRot180[8 - dR][8 - dC].probs[landed]) || 0;
+    if (Math.max(pUp, pDown) < 0.20) return;
+    const sameDir = gameState.turn === "sente" ? pUp : pDown;
+    const oppDir = gameState.turn === "sente" ? pDown : pUp;
+    const diff = sameDir - oppDir;
+    const prevCell = gameState.board[dR] && gameState.board[dR][dC];
+    const isSamePieceCapture = prevCell && prevCell.owner !== gameState.turn && prevCell.piece === m.piece;
+    if (isSamePieceCapture && diff < -0.05) {
+      ev.score -= 1.25;
+    } else if (diff > 0.08) {
+      ev.score += Math.min(0.45, diff * 0.65);
+    } else if (diff < -0.10) {
+      ev.score += diff * 1.15;
+    }
+  };
       const rawDiffs = computeRawCellDiffs(prevWarpedRgba, warpedRgba);
       const sortedDiffs = Array.from(rawDiffs).sort((a, b) => a - b);
       const medDiff = sortedDiffs[40];
@@ -1650,25 +1574,25 @@ async function recordMoveFromWarped(warpedRgba, requireStrictEvidence = false, i
           const adj = {};
           for (const hp of handSet) adj[hp] = (destPa[hp] || 0) + 0.015;
           if (!handSet.has("gold") && (destPa.gold || 0) > 0) {
-            if (handSet.has("silver")) adj.silver += destPa.gold * 0.12;
+            if (handSet.has("silver")) adj.silver += destPa.gold * 0.65;
             if (handSet.has("pawn")) adj.pawn += destPa.gold * 0.20;
             if (handSet.has("knight")) adj.knight += destPa.gold * 0.15;
           }
           if (!handSet.has("silver") && (destPa.silver || 0) > 0) {
-            if (handSet.has("gold")) adj.gold += destPa.silver * 0.12;
+            if (handSet.has("gold")) adj.gold += destPa.silver * 0.65;
             if (handSet.has("pawn")) adj.pawn += destPa.silver * 0.20;
           }
           if (!handSet.has("lance") && (destPa.lance || 0) > 0) {
-            if (handSet.has("pawn")) adj.pawn += destPa.lance * 0.12;
+            if (handSet.has("pawn")) adj.pawn += destPa.lance * 0.55;
             if (handSet.has("knight")) adj.knight += destPa.lance * 0.30;
           }
           if (!handSet.has("knight") && (destPa.knight || 0) > 0) {
-            if (handSet.has("pawn")) adj.pawn += destPa.knight * 0.10;
+            if (handSet.has("pawn")) adj.pawn += destPa.knight * 0.45;
             if (handSet.has("lance")) adj.lance += destPa.knight * 0.35;
           }
           const proMap = { pro_pawn: "pawn", pro_lance: "lance", pro_knight: "knight", pro_silver: "silver", horse: "bishop", dragon: "rook" };
           for (const [pk, baseK] of Object.entries(proMap)) {
-            if ((destPa[pk] || 0) > 0 && handSet.has(baseK)) adj[baseK] += destPa[pk] * 0.15;
+            if ((destPa[pk] || 0) > 0 && handSet.has(baseK)) adj[baseK] += destPa[pk] * 0.70;
           }
 
           let adjSum = 0;
@@ -1681,29 +1605,10 @@ async function recordMoveFromWarped(warpedRgba, requireStrictEvidence = false, i
           if (handSet.size > 1 && normHandProb < 0.14) continue;
 
           const ev = evaluateCandidateBoard(nextBoard, [dstIdx], probsAfter, llStay, rawDiffs, medDiff);
-          const dropOrient = orientAfter[dstIdx] || 0;
-      const dropTurnSign = gameState.turn === "sente" ? 1 : -1;
-      const dropOrientBonus = (dropOrient * dropTurnSign) * 0.45;
-      ev.score += rawPieceProb * 2.15 + normHandProb * 0.55 + dropOrientBonus;
-      if (handSet.size > 1 && rawPieceProb < 0.12) ev.score -= 0.55;
+          ev.score += normHandProb * 1.15 + rawPieceProb * 1.05;
           if (confirmedEmptyToOccupied) ev.score += 0.25;
           if (requireStrictEvidence && (ev.llGain < 0.25 || ev.score < 0.52)) continue;
-          const turnSign = gameState.turn === "sente" ? 1 : -1;
-      const dstOrient = orientAfter[dstIdx] || 0;
-      // 移動先の駒が現在の手番と逆向き(例:先手番なのに▽向き)なら強いペナルティ
-      if (Math.abs(dstOrient) > 0.18) {
-        if (dstOrient * turnSign < 0) {
-          ev.score -= Math.abs(dstOrient) * 1.35;
-        } else {
-          ev.score += Math.abs(dstOrient) * 0.45;
-        }
-      }
-      // 移動元がまだ空になっておらず、しかも手番と同じ向きの駒が残っている場合は誤候補として減点
-      const srcOrient = orientAfter[srcIdx] || 0;
-      if ((srcPa.empty || 0) < 0.35 && srcOrient * turnSign > 0.22) {
-        ev.score -= 0.85;
-      }
-      scored.push({ move: m, ...ev });
+          scored.push({ move: m, ...ev });
         } else {
           const srcR = m.from[1] - 1, srcC = 9 - m.from[0];
           const srcIdx = srcR * 9 + srcC;
@@ -1737,7 +1642,8 @@ async function recordMoveFromWarped(warpedRgba, requireStrictEvidence = false, i
           scored.push({ move: m, ...ev });
         }
       }
-      scored.sort((a, b) => b.score - a.score);
+      for (const _cand of scored) { applyOrientationScore(_cand.move, _cand); }
+  scored.sort((a, b) => b.score - a.score);
   if (scored.length === 0 && typeof maxCellDiff !== "undefined" && maxCellDiff >= 1.2) {
     for (const m of legalMoves) {
       const nextBoard = applyMoveOnTempBoard(gameState.board, m, gameState.turn);
@@ -1760,7 +1666,8 @@ async function recordMoveFromWarped(warpedRgba, requireStrictEvidence = false, i
         if (ev.score > -0.15) scored.push({ move: m, ...ev });
       }
     }
-    scored.sort((a, b) => b.score - a.score);
+    for (const _cand of scored) { applyOrientationScore(_cand.move, _cand); }
+  scored.sort((a, b) => b.score - a.score);
   }
 
       if (scored.length === 0) {
@@ -1800,8 +1707,8 @@ async function recordMoveFromWarped(warpedRgba, requireStrictEvidence = false, i
         return true;
       }
 
-      if (false && requireStrictEvidence) {
-    const nextTurn = gameState.turn === "sente" ? "gote" : "sente";
+      if (requireStrictEvidence) {
+        const nextTurn = gameState.turn === "sente" ? "gote" : "sente";
         const topMoves1 = legalMoves
           .filter(m => ignorePixelGate || rawDiffs[(m.to[1] - 1) * 9 + (9 - m.to[0])] >= 3.2)
           .slice(0, 28);
@@ -2412,7 +2319,6 @@ async function recordMoveFromWarped(warpedRgba, requireStrictEvidence = false, i
           motionState = "MOVING";
           stableCount = 0;
           phaseBadge.textContent = `✋ 手・袖を検知中 (袖:${sleeveVal.toFixed(2)})`;
-          if (window._updateTurnSignBanner) window._updateTurnSignBanner("WAIT", "✋ 着手中... 指し終えたら手を引いてください");
           phaseBadge.className = "phase-badge moving";
         }
       } else {
@@ -2429,38 +2335,27 @@ async function recordMoveFromWarped(warpedRgba, requireStrictEvidence = false, i
               phaseBadge.className = "phase-badge idle";
             } else {
               phaseBadge.textContent = `✋ 手・袖が抜けるのを待機中 (袖:${sleeveVal.toFixed(2)})`;
-          if (window._updateTurnSignBanner) window._updateTurnSignBanner("WAIT", "✋ 手を引いてください（撮影待ち）");
             }
           } else {
             occlusionHoldCount = 0;
             phaseBadge.textContent = `✋ 手・袖が抜けるのを待機中 (袖:${sleeveVal.toFixed(2)})`;
-          if (window._updateTurnSignBanner) window._updateTurnSignBanner("WAIT", "✋ 手を引いてください（撮影待ち）");
           }
         } else {
           occlusionHoldCount = 0;
           stableCount += 1;
-          const needFrames = 1;
+          const needFrames = 2;
           phaseBadge.textContent = `⚡ 高速確定中 (${stableCount}/${needFrames})`;
           if (stableCount >= needFrames) {
             const snapWarped = curWarpedNow || warpPerspectiveTo900();
             settledGray = new Float32Array(curGray);
             if (snapWarped) {
               moveQueue.push({ warpedRgba: new Uint8ClampedArray(snapWarped) });
-            if (window._playSnapBeep) window._playSnapBeep();
-            if (window._updateTurnSignBanner) {
-              const nextSide = gameState.turn === "sente" ? "後手" : "先手";
-              window._updateTurnSignBanner("OK", "✅ 撮影OK！次の手（" + nextSide + "）をどうぞ");
-            }
-            processMoveQueue();
+              processMoveQueue();
             }
             motionState = "IDLE";
             stableCount = 0;
             if (!isProcessingQueue) {
               phaseBadge.textContent = "🟢監視中 (袖:0.00)";
-              if (window._updateTurnSignBanner && !isProcessingQueue) {
-                const curSide = gameState.turn === "sente" ? "先手" : "後手";
-                window._updateTurnSignBanner("OK", "✅ 待機中：" + curSide + "の手番（指してOK）");
-              }
               phaseBadge.className = "phase-badge idle";
             }
           }
