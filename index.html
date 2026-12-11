@@ -1460,52 +1460,11 @@
       };
     }
 
-    
-window._rotateWarped180 = function(rgba) {
-  if (!rgba || rgba.length < 900 * 900 * 4) return null;
-  const out = new Uint8ClampedArray(rgba.length);
-  const totalPx = 900 * 900;
-  for (let p = 0; p < totalPx; p++) {
-    const src = p * 4;
-    const dst = (totalPx - 1 - p) * 4;
-    out[dst] = rgba[src];
-    out[dst + 1] = rgba[src + 1];
-    out[dst + 2] = rgba[src + 2];
-    out[dst + 3] = rgba[src + 3];
-  }
-  return out;
-};
-
+    window._playSnapBeep=function(){try{const A=window.AudioContext||window.webkitAudioContext;if(!A)return;if(!window._ac)window._ac=new A();if(window._ac.state==="suspended")window._ac.resume();const o=window._ac.createOscillator(),g=window._ac.createGain();o.type="sine";o.frequency.setValueAtTime(980,window._ac.currentTime);g.gain.setValueAtTime(0.1,window._ac.currentTime);g.gain.exponentialRampToValueAtTime(0.001,window._ac.currentTime+0.075);o.connect(g);g.connect(window._ac.destination);o.start();o.stop(window._ac.currentTime+0.08);}catch(e){}};window._rot180=function(r){if(!r||r.length<3240000)return null;const o=new Uint8ClampedArray(r.length);for(let p=0;p<810000;p++){const s=p*4,d=(809999-p)*4;o[d]=r[s];o[d+1]=r[s+1];o[d+2]=r[s+2];o[d+3]=r[s+3];}return o;};
 async function recordMoveFromWarped(warpedRgba, requireStrictEvidence = false, ignorePixelGate = false) {
       if (!prevWarpedRgba) return false;
       const probsAfter = await predictBoardProbs(warpedRgba);
-  let probsRot180 = null;
-  try {
-    const rot180Rgba = window._rotateWarped180 ? window._rotateWarped180(warpedRgba) : null;
-    if (rot180Rgba) probsRot180 = await predictBoardProbs(rot180Rgba);
-  } catch (e) {}
-  const applyOrientationScore = (m, ev) => {
-    if (!probsRot180 || !m || !m.to) return;
-    const dR = m.to[1] - 1, dC = 9 - m.to[0];
-    const landed = (m.type !== "drop" && m.promote)
-      ? ({ pawn: "pro_pawn", lance: "pro_lance", knight: "pro_knight", silver: "pro_silver", bishop: "horse", rook: "dragon" }[m.piece] || m.piece)
-      : m.piece;
-    const pUp = (probsAfter[dR] && probsAfter[dR][dC] && probsAfter[dR][dC].probs[landed]) || 0;
-    const pDown = (probsRot180[8 - dR] && probsRot180[8 - dR][8 - dC] && probsRot180[8 - dR][8 - dC].probs[landed]) || 0;
-    if (Math.max(pUp, pDown) < 0.20) return;
-    const sameDir = gameState.turn === "sente" ? pUp : pDown;
-    const oppDir = gameState.turn === "sente" ? pDown : pUp;
-    const diff = sameDir - oppDir;
-    const prevCell = gameState.board[dR] && gameState.board[dR][dC];
-    const isSamePieceCapture = prevCell && prevCell.owner !== gameState.turn && prevCell.piece === m.piece;
-    if (isSamePieceCapture && diff < -0.05) {
-      ev.score -= 1.25;
-    } else if (diff > 0.08) {
-      ev.score += Math.min(0.45, diff * 0.65);
-    } else if (diff < -0.10) {
-      ev.score += diff * 1.15;
-    }
-  };
+  let probsRot180=null;try{const r180=window._rot180(warpedRgba);if(r180)probsRot180=await predictBoardProbs(r180);}catch(e){}
       const rawDiffs = computeRawCellDiffs(prevWarpedRgba, warpedRgba);
       const sortedDiffs = Array.from(rawDiffs).sort((a, b) => a - b);
       const medDiff = sortedDiffs[40];
@@ -1574,25 +1533,25 @@ async function recordMoveFromWarped(warpedRgba, requireStrictEvidence = false, i
           const adj = {};
           for (const hp of handSet) adj[hp] = (destPa[hp] || 0) + 0.015;
           if (!handSet.has("gold") && (destPa.gold || 0) > 0) {
-            if (handSet.has("silver")) adj.silver += destPa.gold * 0.65;
+            if (handSet.has("silver")) adj.silver += destPa.gold * 0.15;
             if (handSet.has("pawn")) adj.pawn += destPa.gold * 0.20;
             if (handSet.has("knight")) adj.knight += destPa.gold * 0.15;
           }
           if (!handSet.has("silver") && (destPa.silver || 0) > 0) {
-            if (handSet.has("gold")) adj.gold += destPa.silver * 0.65;
+            if (handSet.has("gold")) adj.gold += destPa.silver * 0.15;
             if (handSet.has("pawn")) adj.pawn += destPa.silver * 0.20;
           }
           if (!handSet.has("lance") && (destPa.lance || 0) > 0) {
-            if (handSet.has("pawn")) adj.pawn += destPa.lance * 0.55;
+            if (handSet.has("pawn")) adj.pawn += destPa.lance * 0.15;
             if (handSet.has("knight")) adj.knight += destPa.lance * 0.30;
           }
           if (!handSet.has("knight") && (destPa.knight || 0) > 0) {
-            if (handSet.has("pawn")) adj.pawn += destPa.knight * 0.45;
+            if (handSet.has("pawn")) adj.pawn += destPa.knight * 0.12;
             if (handSet.has("lance")) adj.lance += destPa.knight * 0.35;
           }
           const proMap = { pro_pawn: "pawn", pro_lance: "lance", pro_knight: "knight", pro_silver: "silver", horse: "bishop", dragon: "rook" };
           for (const [pk, baseK] of Object.entries(proMap)) {
-            if ((destPa[pk] || 0) > 0 && handSet.has(baseK)) adj[baseK] += destPa[pk] * 0.70;
+            if ((destPa[pk] || 0) > 0 && handSet.has(baseK)) adj[baseK] += destPa[pk] * 0.15;
           }
 
           let adjSum = 0;
@@ -1605,7 +1564,7 @@ async function recordMoveFromWarped(warpedRgba, requireStrictEvidence = false, i
           if (handSet.size > 1 && normHandProb < 0.14) continue;
 
           const ev = evaluateCandidateBoard(nextBoard, [dstIdx], probsAfter, llStay, rawDiffs, medDiff);
-          ev.score += normHandProb * 1.15 + rawPieceProb * 1.05;
+          ev.score += normHandProb * 1.15 + rawPieceProb * 1.85;
           if (confirmedEmptyToOccupied) ev.score += 0.25;
           if (requireStrictEvidence && (ev.llGain < 0.25 || ev.score < 0.52)) continue;
           scored.push({ move: m, ...ev });
@@ -1642,8 +1601,7 @@ async function recordMoveFromWarped(warpedRgba, requireStrictEvidence = false, i
           scored.push({ move: m, ...ev });
         }
       }
-      for (const _cand of scored) { applyOrientationScore(_cand.move, _cand); }
-  scored.sort((a, b) => b.score - a.score);
+      if(probsRot180){for(const c of scored){const m=c.move;if(!m||!m.to)continue;const dR=m.to[1]-1,dC=9-m.to[0];const ld=(m.type!=="drop"&&m.promote)?({pawn:"pro_pawn",lance:"pro_lance",knight:"pro_knight",silver:"pro_silver",bishop:"horse",rook:"dragon"}[m.piece]||m.piece):m.piece;const pU=(probsAfter[dR]&&probsAfter[dR][dC]&&probsAfter[dR][dC].probs[ld])||0;const pD=(probsRot180[8-dR]&&probsRot180[8-dR][8-dC]&&probsRot180[8-dR][8-dC].probs[ld])||0;if(Math.max(pU,pD)>=0.20){const sD=gameState.turn==="sente"?pU:pD,oD=gameState.turn==="sente"?pD:pU,df=sD-oD;const pc=gameState.board[dR]&&gameState.board[dR][dC];if(pc&&pc.owner!==gameState.turn&&pc.piece===m.piece&&df<-0.05)c.score-=1.25;else if(df>0.08)c.score+=Math.min(0.45,df*0.65);else if(df<-0.10)c.score+=df*1.15;}}}scored.sort((a,b)=>b.score-a.score);
   if (scored.length === 0 && typeof maxCellDiff !== "undefined" && maxCellDiff >= 1.2) {
     for (const m of legalMoves) {
       const nextBoard = applyMoveOnTempBoard(gameState.board, m, gameState.turn);
@@ -1666,8 +1624,7 @@ async function recordMoveFromWarped(warpedRgba, requireStrictEvidence = false, i
         if (ev.score > -0.15) scored.push({ move: m, ...ev });
       }
     }
-    for (const _cand of scored) { applyOrientationScore(_cand.move, _cand); }
-  scored.sort((a, b) => b.score - a.score);
+    if(probsRot180){for(const c of scored){const m=c.move;if(!m||!m.to)continue;const dR=m.to[1]-1,dC=9-m.to[0];const ld=(m.type!=="drop"&&m.promote)?({pawn:"pro_pawn",lance:"pro_lance",knight:"pro_knight",silver:"pro_silver",bishop:"horse",rook:"dragon"}[m.piece]||m.piece):m.piece;const pU=(probsAfter[dR]&&probsAfter[dR][dC]&&probsAfter[dR][dC].probs[ld])||0;const pD=(probsRot180[8-dR]&&probsRot180[8-dR][8-dC]&&probsRot180[8-dR][8-dC].probs[ld])||0;if(Math.max(pU,pD)>=0.20){const sD=gameState.turn==="sente"?pU:pD,oD=gameState.turn==="sente"?pD:pU,df=sD-oD;const pc=gameState.board[dR]&&gameState.board[dR][dC];if(pc&&pc.owner!==gameState.turn&&pc.piece===m.piece&&df<-0.05)c.score-=1.25;else if(df>0.08)c.score+=Math.min(0.45,df*0.65);else if(df<-0.10)c.score+=df*1.15;}}}scored.sort((a,b)=>b.score-a.score);
   }
 
       if (scored.length === 0) {
@@ -1703,12 +1660,12 @@ async function recordMoveFromWarped(warpedRgba, requireStrictEvidence = false, i
         settledGray = extractNormalizedGray180(warpedRgba);
         prevGray = new Float32Array(settledGray);
         renderGameUI();
-        statusBar.textContent = `✅ ${gameState.moveCount}手目 記録完了：${moveJp} (${Math.round(lastAiMs)}ms / 尤度:+${best.llGain.toFixed(1)})`;
+        const _nt=gameState.turn==="sente"?"▲先手番":"▽後手番";statusBar.textContent=`✅ ${gameState.moveCount}手目 記録完了：${moveJp} ｜ 次は【${_nt}】指してOK`;
         return true;
       }
 
-      if (requireStrictEvidence) {
-        const nextTurn = gameState.turn === "sente" ? "gote" : "sente";
+      if (false && requireStrictEvidence) {
+    const nextTurn = gameState.turn === "sente" ? "gote" : "sente";
         const topMoves1 = legalMoves
           .filter(m => ignorePixelGate || rawDiffs[(m.to[1] - 1) * 9 + (9 - m.to[0])] >= 3.2)
           .slice(0, 28);
@@ -2346,12 +2303,7 @@ async function recordMoveFromWarped(warpedRgba, requireStrictEvidence = false, i
           const needFrames = 2;
           phaseBadge.textContent = `⚡ 高速確定中 (${stableCount}/${needFrames})`;
           if (stableCount >= needFrames) {
-            const snapWarped = curWarpedNow || warpPerspectiveTo900();
-            settledGray = new Float32Array(curGray);
-            if (snapWarped) {
-              moveQueue.push({ warpedRgba: new Uint8ClampedArray(snapWarped) });
-              processMoveQueue();
-            }
+            const snapWarped=curWarpedNow||warpPerspectiveTo900();settledGray=new Float32Array(curGray);if(curInvFeat)window._cachedRefFeat=curInvFeat;if(snapWarped){moveQueue.push({warpedRgba:new Uint8ClampedArray(snapWarped)});if(window._playSnapBeep)window._playSnapBeep();const _ns=gameState.turn==="sente"?"▽後手番":"▲先手番";statusBar.textContent=`📸 撮影OK！次は【${_ns}】指してOK（解析中...）`;processMoveQueue();}
             motionState = "IDLE";
             stableCount = 0;
             if (!isProcessingQueue) {
