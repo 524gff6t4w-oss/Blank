@@ -3343,6 +3343,42 @@ window.replaceLastDropPiece = function(newPiece) {
     }, true);
   }
 
+  // 時計連携中のみ、直近0.6秒分の盤面画像（100msごと）をリングバッファに保持
+  const frameRing = [];
+  setInterval(function() {
+    if (!window._clockConnected) {
+      if (frameRing.length > 0) frameRing.length = 0;
+      return;
+    }
+    if (typeof isCameraRunning === "undefined" || !isCameraRunning) return;
+    if (typeof warpPerspectiveTo900 !== "function") return;
+    try {
+      const w = warpPerspectiveTo900();
+      if (w) {
+        frameRing.push({ ts: performance.now(), rgba: new Uint8ClampedArray(w) });
+        if (frameRing.length > 6) frameRing.shift();
+      }
+    } catch (_e) {}
+  }, 100);
+
+  function pickPreClickFrame() {
+    const now = performance.now();
+    const targetTs = now - 130; // 時計を押す約0.13秒前を狙う
+    let best = null;
+    let bestDiff = Infinity;
+    for (let i = 0; i < frameRing.length; i++) {
+      const age = now - frameRing[i].ts;
+      if (age >= 70 && age <= 450) {
+        const diff = Math.abs(frameRing[i].ts - targetTs);
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          best = frameRing[i];
+        }
+      }
+    }
+    return best;
+  }
+
   let camPeer = null;
   let camConn = null;
   let currentPeerId = null;
@@ -3392,7 +3428,7 @@ window.replaceLastDropPiece = function(newPiece) {
         }
         if (statusEl) statusEl.textContent = "🟢 対局時計と連携しました！";
         if (typeof statusBar !== "undefined" && statusBar) {
-          statusBar.textContent = "🟢 対局時計とQR連携完了！時計を押した瞬間に自動記録します。";
+          statusBar.textContent = "🟢 対局時計とQR連携完了！時計を押した0.13秒前の盤面を自動解析します。";
         }
         setTimeout(function() {
           if (modal) modal.style.display = "none";
@@ -3400,8 +3436,10 @@ window.replaceLastDropPiece = function(newPiece) {
       });
       conn.on("data", async function(data) {
         if (!data || data.type !== "CLOCK_PRESSED") return;
+        const preFrame = pickPreClickFrame();
+        const agoMs = preFrame ? Math.round(performance.now() - preFrame.ts) : 0;
         if (typeof statusBar !== "undefined" && statusBar) {
-          statusBar.textContent = "⏱ 時計押下を検知（" + data.moveCount + "手目）！盤面を解析中...";
+          statusBar.textContent = "⏱ 時計押下を検知（" + data.moveCount + "手目 / " + (agoMs > 0 ? agoMs + "ms前の映像" : "現在映像") + "）！解析中...";
         }
         if (typeof isAutoRunning !== "undefined" && !isAutoRunning) {
           const startBtn = document.getElementById("btnStartAuto");
@@ -3411,10 +3449,10 @@ window.replaceLastDropPiece = function(newPiece) {
           }
         }
         if (typeof warpPerspectiveTo900 === "function" && typeof recordMoveFromWarped === "function") {
-          const warpedRgba = warpPerspectiveTo900();
+          const targetRgba = preFrame ? preFrame.rgba : warpPerspectiveTo900();
           window._isClockTriggeredCall = true;
           try {
-            await recordMoveFromWarped(warpedRgba, false, false);
+            await recordMoveFromWarped(targetRgba, false, false);
           } finally {
             window._isClockTriggeredCall = false;
           }
@@ -3422,6 +3460,7 @@ window.replaceLastDropPiece = function(newPiece) {
       });
       conn.on("close", function() {
         window._clockConnected = false;
+        frameRing.length = 0;
         if (openBtn) {
           openBtn.textContent = "⏱ 時計連携(再接続)";
           openBtn.classList.remove("connected");
