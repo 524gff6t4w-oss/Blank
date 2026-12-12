@@ -195,6 +195,10 @@
   </style>
   <link rel="manifest" href="./manifest.json">
 <style id="hide-sens-orient-css">#sensitivitySelect{display:none !important;}</style>
+<!-- CLOCK_QR_HEAD_START -->
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<!-- CLOCK_QR_HEAD_END -->
 </head>
 <body>
   <header>
@@ -1619,6 +1623,7 @@ window._refineCandidatesWithVisualDiff = function(scored, prevRgba, curRgba, pro
 };
 
 async function recordMoveFromWarped(warpedRgba, requireStrictEvidence = false, ignorePixelGate = false) {
+  if (window._clockConnected && !window._isClockTriggeredCall && !window._isManualTriggeredCall) { return false; }
       if (!prevWarpedRgba) return false;
       const probsAfter = await predictBoardProbs(warpedRgba);
   const rawDiffs = computeRawCellDiffs(prevWarpedRgba, warpedRgba);
@@ -3261,5 +3266,194 @@ window.replaceLastDropPiece = function(newPiece) {
 })();
 </script>
 <!-- HELP_UI_END -->
+<!-- CLOCK_QR_UI_START -->
+<style>
+  #clockQrOpenBtn {
+    padding: 6px 12px; border: none; border-radius: 999px;
+    background: #0f766e; color: #fff; font-size: 13px;
+    font-weight: 700; cursor: pointer; margin-left: 6px;
+    box-shadow: 0 2px 6px rgba(0,0,0,0.25);
+  }
+  #clockQrOpenBtn.connected {
+    background: #16a34a;
+  }
+  #clockQrModal {
+    display: none; position: fixed; inset: 0; z-index: 9999;
+    background: rgba(15, 23, 42, 0.78);
+    align-items: center; justify-content: center; padding: 16px;
+  }
+  #clockQrCard {
+    background: #ffffff; color: #0f172a; width: 100%;
+    max-width: 360px; border-radius: 16px; padding: 20px;
+    text-align: center; box-shadow: 0 12px 32px rgba(0,0,0,0.35);
+  }
+  #clockQrCodeBox {
+    display: flex; justify-content: center; align-items: center;
+    margin: 14px auto; padding: 12px; background: #fff;
+    border: 2px solid #e2e8f0; border-radius: 12px;
+    min-height: 220px;
+  }
+  #clockQrStatus {
+    font-size: 14px; font-weight: 700; color: #1d4ed8;
+    margin-bottom: 10px;
+  }
+  #clockQrCloseBtn {
+    width: 100%; margin-top: 10px; padding: 11px;
+    border: none; border-radius: 10px; background: #0f172a;
+    color: #fff; font-size: 15px; font-weight: 700; cursor: pointer;
+  }
+</style>
+<button id="clockQrOpenBtn" type="button">⏱ 時計連携</button>
+<div id="clockQrModal" role="dialog" aria-modal="true">
+  <div id="clockQrCard">
+    <h3 style="margin:0 0 6px; font-size:18px;">⏱ 対局時計とQR連携</h3>
+    <p style="margin:0 0 8px; font-size:13px; color:#475569;">
+      対局時計アプリの「📷 記譜カメラのQRを読み込んで連携」でこのQRコードを映してください。
+    </p>
+    <div id="clockQrStatus">接続用IDを準備中...</div>
+    <div id="clockQrCodeBox"></div>
+    <div id="clockQrPeerText" style="font-size:11px; color:#64748b; word-break:break-all;"></div>
+    <button id="clockQrCloseBtn" type="button">閉じる</button>
+  </div>
+</div>
+<script>
+(function() {
+  window._clockConnected = false;
+  window._isClockTriggeredCall = false;
+  window._isManualTriggeredCall = false;
+
+  const openBtn = document.getElementById("clockQrOpenBtn");
+  const modal = document.getElementById("clockQrModal");
+  const closeBtn = document.getElementById("clockQrCloseBtn");
+  const statusEl = document.getElementById("clockQrStatus");
+  const qrBox = document.getElementById("clockQrCodeBox");
+  const peerTextEl = document.getElementById("clockQrPeerText");
+
+  const helpBtn = document.getElementById("helpOpenBtn");
+  const anchor = helpBtn || document.getElementById("btnUndo") || document.getElementById("btnStartAuto");
+  if (anchor && anchor.parentElement && openBtn) {
+    anchor.parentElement.appendChild(openBtn);
+  }
+
+  const manualBtn = document.getElementById("btnManual");
+  if (manualBtn) {
+    manualBtn.addEventListener("click", function() {
+      window._isManualTriggeredCall = true;
+      setTimeout(function() { window._isManualTriggeredCall = false; }, 1500);
+    }, true);
+  }
+
+  let camPeer = null;
+  let camConn = null;
+  let currentPeerId = null;
+
+  function renderQr(peerId) {
+    if (!qrBox) return;
+    qrBox.innerHTML = "";
+    const payload = "SHOGI_PEER:" + peerId;
+    if (typeof QRCode === "function") {
+      new QRCode(qrBox, {
+        text: payload,
+        width: 210,
+        height: 210,
+        colorDark: "#0f172a",
+        colorLight: "#ffffff",
+        correctLevel: QRCode.CorrectLevel.M
+      });
+    } else {
+      qrBox.textContent = payload;
+    }
+    if (peerTextEl) peerTextEl.textContent = "ID: " + peerId;
+  }
+
+  function initCameraPeer() {
+    if (camPeer && currentPeerId) {
+      renderQr(currentPeerId);
+      return;
+    }
+    if (typeof Peer !== "function") {
+      if (statusEl) statusEl.textContent = "❌ 通信ライブラリの読み込みに失敗しました";
+      return;
+    }
+    if (statusEl) statusEl.textContent = "🔄 QRコードを生成中...";
+    camPeer = new Peer();
+    camPeer.on("open", function(id) {
+      currentPeerId = id;
+      if (statusEl) statusEl.textContent = "📱 時計アプリで下のQRを読み込んでください";
+      renderQr(id);
+    });
+    camPeer.on("connection", function(conn) {
+      camConn = conn;
+      conn.on("open", function() {
+        window._clockConnected = true;
+        if (openBtn) {
+          openBtn.textContent = "🟢 時計連携中";
+          openBtn.classList.add("connected");
+        }
+        if (statusEl) statusEl.textContent = "🟢 対局時計と連携しました！";
+        if (typeof statusBar !== "undefined" && statusBar) {
+          statusBar.textContent = "🟢 対局時計とQR連携完了！時計を押した瞬間に自動記録します。";
+        }
+        setTimeout(function() {
+          if (modal) modal.style.display = "none";
+        }, 900);
+      });
+      conn.on("data", async function(data) {
+        if (!data || data.type !== "CLOCK_PRESSED") return;
+        if (typeof statusBar !== "undefined" && statusBar) {
+          statusBar.textContent = "⏱ 時計押下を検知（" + data.moveCount + "手目）！盤面を解析中...";
+        }
+        if (typeof isAutoRunning !== "undefined" && !isAutoRunning) {
+          const startBtn = document.getElementById("btnStartAuto");
+          if (startBtn && !startBtn.disabled) {
+            startBtn.click();
+            await new Promise(function(r) { setTimeout(r, 150); });
+          }
+        }
+        if (typeof warpPerspectiveTo900 === "function" && typeof recordMoveFromWarped === "function") {
+          const warpedRgba = warpPerspectiveTo900();
+          window._isClockTriggeredCall = true;
+          try {
+            await recordMoveFromWarped(warpedRgba, false, false);
+          } finally {
+            window._isClockTriggeredCall = false;
+          }
+        }
+      });
+      conn.on("close", function() {
+        window._clockConnected = false;
+        if (openBtn) {
+          openBtn.textContent = "⏱ 時計連携(再接続)";
+          openBtn.classList.remove("connected");
+        }
+        if (typeof statusBar !== "undefined" && statusBar) {
+          statusBar.textContent = "⚠️ 対局時計との接続が切れました。再度「時計連携」から接続できます。";
+        }
+      });
+    });
+    camPeer.on("error", function(err) {
+      if (statusEl) statusEl.textContent = "❌ 通信エラー: " + (err && err.type ? err.type : "再試行してください");
+    });
+  }
+
+  if (openBtn) {
+    openBtn.addEventListener("click", function() {
+      if (modal) modal.style.display = "flex";
+      initCameraPeer();
+    });
+  }
+  if (closeBtn) {
+    closeBtn.addEventListener("click", function() {
+      if (modal) modal.style.display = "none";
+    });
+  }
+  if (modal) {
+    modal.addEventListener("click", function(e) {
+      if (e.target === modal) modal.style.display = "none";
+    });
+  }
+})();
+</script>
+<!-- CLOCK_QR_UI_END -->
 </body>
 </html>
