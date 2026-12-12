@@ -1,295 +1,846 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-<title>将棋 フィッシャー対局時計（QR連携）</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>対面用・将棋対局時計（カメラQR連携対応）</title>
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
 <style>
-  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
-  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif; background: #0f172a; color: #f8fafc; display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
-  header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; background: #1e293b; border-bottom: 1px solid #334155; flex-wrap: wrap; }
-  .badge { font-size: 0.78rem; font-weight: 700; padding: 4px 10px; border-radius: 999px; background: #334155; color: #cbd5e1; }
-  .badge.ok { background: #065f46; color: #a7f3d0; }
-  .controls { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-  select, button.tool { background: #334155; color: #f8fafc; border: 1px solid #475569; border-radius: 8px; padding: 6px 10px; font-size: 0.8rem; font-weight: 700; cursor: pointer; }
-  button.tool.primary { background: #2563eb; border-color: #3b82f6; }
-  button.tool.danger { background: #991b1b; border-color: #dc2626; }
-  #qrPanel { display: flex; align-items: center; justify-content: center; gap: 14px; padding: 10px 14px; background: #1e1b4b; border-bottom: 1px solid #4338ca; transition: all 0.2s; }
-  #qrPanel.connected { padding: 5px 12px; background: #064e3b; border-color: #059669; }
-  #qrPanel.connected #qrImgWrap { display: none; }
-  #qrImg { width: 112px; height: 112px; border-radius: 8px; background: #fff; padding: 4px; display: block; }
-  .qrText { font-size: 0.82rem; line-height: 1.45; }
-  .qrText strong { color: #a5b4fc; font-size: 0.9rem; }
-  #clockArena { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 10px; }
-  @media (orientation: portrait) { #clockArena { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; } }
-  .pad { border: 3px solid #334155; border-radius: 18px; background: #1e293b; color: #94a3b8; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; cursor: pointer; position: relative; transition: transform 0.05s, background 0.12s; }
-  .pad:active { transform: scale(0.985); }
-  .pad.active { background: #1d4ed8; border-color: #60a5fa; color: #ffffff; box-shadow: 0 0 28px rgba(59, 130, 246, 0.45); }
-  .pad.low { background: #b91c1c; border-color: #f87171; color: #ffffff; }
-  .pad.waiting { background: #0f766e; border-color: #2dd4bf; color: #ffffff; }
-  .sideLabel { font-size: 1.15rem; font-weight: 800; letter-spacing: 0.05em; }
-  .timeDisp { font-size: clamp(2.8rem, 8vw, 5.2rem); font-weight: 900; font-variant-numeric: tabular-nums; line-height: 1; }
-  .subInfo { font-size: 0.85rem; opacity: 0.9; font-weight: 700; }
-  .tapHint { font-size: 0.9rem; font-weight: 800; padding: 4px 12px; border-radius: 999px; background: rgba(0,0,0,0.28); }
+    body { font-family: sans-serif; background-color: #e0e7cd; margin: 0; padding: 0; display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+    
+    /* 画面切り替え用の設定 */
+    #settings-screen { display: none; padding: 20px; flex-direction: column; align-items: center; justify-content: center; height: 100%; box-sizing: border-box; overflow-y: auto; }
+    #settings-screen.active { display: flex; }
+    
+    .settings-box { background: white; padding: 20px; border-radius: 10px; box-shadow: 0 4px 8px rgba(0,0,0,0.2); width: 100%; max-width: 400px; text-align: center; margin-top: auto; margin-bottom: auto; }
+    .setting-row { margin-bottom: 15px; font-size: 1.1rem; font-weight: bold; text-align: left; }
+    select { font-size: 1.1rem; padding: 5px; width: 100%; box-sizing: border-box; margin-top: 5px; }
+    
+    .player-settings-container { display: flex; gap: 10px; margin-top: 10px; width: 100%; }
+    .player-setting { flex: 1; background: #f9f9f9; padding: 10px; border-radius: 8px; border: 1px solid #ddd; }
+    .player-setting h4 { margin: 0 0 10px 0; font-size: 1rem; color: #333; text-align: center; }
+    .player-setting.sente h4 { color: #2196F3; }
+    .player-setting.gote h4 { color: #f44336; }
+    .input-group { margin-bottom: 8px; font-size: 0.9rem; font-weight: normal; }
+    
+    .time-input-col { margin-top: 8px; }
+    .time-input-item { display: flex; align-items: center; justify-content: center; gap: 5px; margin-bottom: 8px; font-size: 1rem; }
+    .time-input-item select { width: 60%; font-size: 1.2rem; margin: 0; text-align: center; cursor: pointer; }
+    
+    .input-group select { font-size: 1.2rem; margin-top: 3px; text-align: center; cursor: pointer; }
+
+    .controls { margin-top: 16px; display: flex; gap: 10px; justify-content: center; flex-direction: column; }
+    button { padding: 14px 20px; font-size: 1.05rem; font-weight: bold; cursor: pointer; border-radius: 6px; border: none; color: white; width: 100%; }
+    
+    .btn-qr { background-color: #2563eb; }
+    .btn-start { background-color: #4caf50; }
+    .btn-reset { background-color: #9e9e9e; }
+
+    .link-status-box {
+        margin-top: 12px; padding: 8px 12px; border-radius: 8px;
+        background: #f1f5f9; color: #334155; font-size: 0.92rem; font-weight: bold;
+    }
+    .link-status-box.connected {
+        background: #dcfce7; color: #166534; border: 1px solid #86efac;
+    }
+
+    /* --- 対局画面の基本設定 --- */
+    #clock-screen { display: none; flex-direction: column; height: 100%; width: 100%; }
+    #clock-screen.active { display: flex; }
+    
+    .center-bar { height: 70px; background-color: #333; display: flex; align-items: center; justify-content: space-between; padding: 0 10px; user-select: none; z-index: 10; }
+    .center-left { flex: 1; display: flex; align-items: center; gap: 8px; }
+    #move-counter-display { color: #fff; font-weight: bold; font-size: 1.15rem; margin-left: 6px; }
+    #clock-link-badge {
+        font-size: 0.78rem; padding: 3px 8px; border-radius: 999px;
+        background: #475569; color: #e2e8f0; font-weight: bold; white-space: nowrap;
+    }
+    #clock-link-badge.connected { background: #16a34a; color: #fff; }
+    .btn-center { flex: 1.5; background-color: transparent; color: #ffeb3b; font-size: 1.25rem; font-weight: bold; margin: 0; padding: 0; border: none; cursor: pointer; height: 100%; display: flex; align-items: center; justify-content: center; white-space: nowrap; transition: opacity 0.2s; }
+    .center-right { flex: 1; display: flex; justify-content: flex-end; gap: 6px; }
+    .btn-settings { background-color: #555; color: white; font-size: 0.85rem; font-weight: normal; border: none; border-radius: 5px; cursor: pointer; padding: 8px 10px; display: none; box-shadow: 0 2px 4px rgba(0,0,0,0.3); white-space: nowrap; width: auto; }
+    .btn-qr-mini { background-color: #2563eb; color: white; font-size: 0.85rem; font-weight: bold; border: none; border-radius: 5px; cursor: pointer; padding: 8px 10px; white-space: nowrap; width: auto; }
+
+    .player { flex: 1; display: flex; align-items: center; justify-content: center; background: #fafafa; cursor: pointer; border: 8px solid transparent; box-sizing: border-box; user-select: none; overflow: hidden; }
+    .player.active { background-color: #ffebee; border-color: #f44336; }
+    
+    .player-content { display: flex; flex-direction: column; align-items: center; justify-content: center; white-space: nowrap; transition: transform 0.3s; }
+    
+    .time { font-size: clamp(3rem, 18vw, 6rem); font-weight: bold; font-family: monospace; line-height: 1; margin: 10px 0; }
+    .mode-label { font-size: 1.2rem; color: #666; font-weight: bold; }
+    
+    /* 縦画面時の向き（対面：向かい合って座る場合） */
+    #top-content { transform: rotate(180deg); }
+    #bottom-content { transform: rotate(0deg); }
+
+    /* QRスキャナーモーダル */
+    #qr-scanner-modal {
+        display: none; position: fixed; inset: 0; z-index: 9999;
+        background: rgba(15, 23, 42, 0.9); flex-direction: column;
+        align-items: center; justify-content: center; padding: 16px; color: #fff;
+    }
+    #qr-scanner-box {
+        width: 100%; max-width: 380px; background: #1e293b; border-radius: 16px;
+        padding: 16px; text-align: center; box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+    }
+    #qr-video {
+        width: 100%; max-height: 52vh; border-radius: 10px; background: #000;
+        object-fit: cover; margin: 10px 0;
+    }
+    #qr-scan-msg { font-size: 0.95rem; color: #93c5fd; margin-bottom: 10px; font-weight: bold; }
+    .btn-qr-close { background: #ef4444; width: 100%; padding: 12px; }
+
+    /* 横画面用のレイアウト */
+    @media (orientation: landscape) {
+        #clock-screen.active {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            grid-template-rows: 70px 1fr;
+        }
+        .center-bar { grid-column: 1 / span 2; grid-row: 1; }
+        #bottom-area { grid-column: 1; grid-row: 2; }
+        #top-area { grid-column: 2; grid-row: 2; }
+        #bottom-content { transform: rotate(0deg); } 
+        #top-content { transform: rotate(0deg); } 
+        .time { font-size: clamp(3rem, 12vw, 6rem); }
+    }
 </style>
 </head>
 <body>
-<header>
-  <div style="display:flex;align-items:center;gap:8px;">
-    <span style="font-weight:900;font-size:0.95rem;">⏱️ フィッシャー時計</span>
-    <span id="connBadge" class="badge">カメラ接続待ち</span>
-  </div>
-  <div class="controls">
-    <select id="ruleSelect" title="持ち時間ルール">
-      <option value="180,2" selected>超早指し 3分+2秒</option>
-      <option value="300,5">ABEMA風 5分+5秒</option>
-      <option value="60,3">超弾丸 1分+3秒</option>
-      <option value="600,10">10分+10秒</option>
-    </select>
-    <button id="btnPause" class="tool primary" type="button">一時停止</button>
-    <button id="btnReset" class="tool" type="button">リセット</button>
-    <button id="btnFinish" class="tool danger" type="button">終局・棋譜保存</button>
-  </div>
-</header>
 
-<div id="qrPanel">
-  <div id="qrImgWrap"><img id="qrImg" alt="連携QRコード" /></div>
-  <div class="qrText">
-    <strong id="qrTitle">📱 カメラ側iPadの標準カメラでQRを読み取ってください</strong><br />
-    <span id="qrSub">読み取ってSafariを開くと自動で無線接続され、時計タップと同時に盤面を記録します。</span>
-  </div>
+<div id="settings-screen" class="active">
+    <div class="settings-box">
+        <h2>対局設定</h2>
+        <div class="setting-row">
+            ルール: 
+            <select id="ruleMode">
+                <option value="stopwatch">ストップウォッチ方式</option>
+                <option value="chess">チェスクロック方式</option>
+                <option value="consideration">考慮時間方式</option>
+                <option value="fischer">フィッシャー方式</option>
+            </select>
+        </div>
+        
+        <div class="setting-row">
+            時間の割り当て:
+            <div class="player-settings-container">
+                <div class="player-setting sente">
+                    <h4>▲ 先手</h4>
+                    <div class="input-group">
+                        持ち時間
+                        <div class="time-input-col">
+                            <div class="time-input-item">
+                                <select id="senteMain1"></select> <span class="label1">時間</span>
+                            </div>
+                            <div class="time-input-item">
+                                <select id="senteMain2"></select> <span class="label2">分</span>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="input-group sub-time-box" style="display: none;">
+                        <span class="subTimeLabel">秒読み</span>(秒)<br><select id="senteSub"></select>
+                    </div>
+                    <div class="input-group think-time-box" style="display: none; margin-top: 8px;">
+                        考慮時間(秒)<br><select id="senteThinkSec"></select>
+                        <div style="margin-top: 4px;">回数(回)<br><select id="senteThinkCount"></select></div>
+                    </div>
+                </div>
+                <div class="player-setting gote">
+                    <h4>△ 後手</h4>
+                    <div class="input-group">
+                        持ち時間
+                        <div class="time-input-col">
+                            <div class="time-input-item">
+                                <select id="goteMain1"></select> <span class="label1">時間</span>
+                            </div>
+                            <div class="time-input-item">
+                                <select id="goteMain2"></select> <span class="label2">分</span>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="input-group sub-time-box" style="display: none;">
+                        <span class="subTimeLabel">秒読み</span>(秒)<br><select id="goteSub"></select>
+                    </div>
+                    <div class="input-group think-time-box" style="display: none; margin-top: 8px;">
+                        考慮時間(秒)<br><select id="goteThinkSec"></select>
+                        <div style="margin-top: 4px;">回数(回)<br><select id="goteThinkCount"></select></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div id="settings-link-status" class="link-status-box">
+            📡 カメラ未連携（時計単体で動作中）
+        </div>
+
+        <div class="controls">
+            <button class="btn-qr" onclick="openQrScanner()">📷 記譜カメラのQRを読み込んで連携</button>
+            <button class="btn-start" onclick="goToClockScreen()">時計画面へ</button>
+            <button class="btn-reset" onclick="resetGame()">時間を初期化</button>
+        </div>
+    </div>
 </div>
 
-<main id="clockArena">
-  <button id="padGote" class="pad" type="button">
-    <div class="sideLabel">△ 後手（上手）</div>
-    <div id="timeGote" class="timeDisp">03:00.0</div>
-    <div id="subGote" class="subInfo">加算 +2秒 / 0手</div>
-    <div id="hintGote" class="tapHint">待機中</div>
-  </button>
-  <button id="padSente" class="pad waiting" type="button">
-    <div class="sideLabel">▲ 先手（下手）</div>
-    <div id="timeSente" class="timeDisp">03:00.0</div>
-    <div id="subSente" class="subInfo">加算 +2秒 / 0手</div>
-    <div id="hintSente" class="tapHint">ここをタップして対局開始</div>
-  </button>
-</main>
+<div id="clock-screen">
+    <div class="center-bar">
+        <div class="center-left">
+            <span id="move-counter-display">0手目</span>
+            <span id="clock-link-badge">未連携</span>
+        </div>
+        <button class="btn-center" id="center-btn-text" onclick="handleCenterClick()">⏸ 一時停止</button>
+        <div class="center-right">
+            <button class="btn-qr-mini" id="clock-qr-btn" onclick="openQrScanner()">📷 QR連携</button>
+            <button class="btn-settings" id="gear-btn" onclick="returnToSettings()">⚙ 設定</button>
+        </div>
+    </div>
+
+    <div class="player" id="top-area" onclick="handleAreaClick('top')">
+        <div class="player-content" id="top-content">
+            <div class="time" id="top-time"></div>
+            <div class="mode-label" id="top-label"></div>
+        </div>
+    </div>
+    
+    <div class="player" id="bottom-area" onclick="handleAreaClick('bottom')">
+        <div class="player-content" id="bottom-content">
+            <div class="time" id="bottom-time"></div>
+            <div class="mode-label" id="bottom-label"></div>
+        </div>
+    </div>
+</div>
+
+<div id="qr-scanner-modal">
+    <div id="qr-scanner-box">
+        <h3 style="margin:0 0 6px;">📷 カメラアプリのQRを映す</h3>
+        <div id="qr-scan-msg">カメラ起動中...</div>
+        <video id="qr-video" playsinline muted></video>
+        <canvas id="qr-canvas" style="display:none;"></canvas>
+        <button class="btn-qr-close" onclick="closeQrScanner()">閉じる</button>
+    </div>
+</div>
 
 <script>
-(function() {
-  const roomId = "shogi-" + Math.random().toString(36).slice(2, 8);
-  const camUrl = new URL("index.html?clock=" + encodeURIComponent(roomId), location.href).href;
-  const qrImg = document.getElementById("qrImg");
-  qrImg.src = "https://api.qrserver.com/v1/create-qr-code/?size=220x220&margin=6&data=" + encodeURIComponent(camUrl);
+    const ruleMode = document.getElementById('ruleMode');
+    const subTimeBoxes = document.querySelectorAll('.sub-time-box');
+    const thinkTimeBoxes = document.querySelectorAll('.think-time-box');
+    const subTimeLabels = document.querySelectorAll('.subTimeLabel');
+    const labels1 = document.querySelectorAll('.label1');
+    const labels2 = document.querySelectorAll('.label2');
+    const settingsScreen = document.getElementById('settings-screen');
+    const clockScreen = document.getElementById('clock-screen');
+    const centerBtnText = document.getElementById('center-btn-text');
+    const gearBtn = document.getElementById('gear-btn');
+    const moveCounterDisplay = document.getElementById('move-counter-display');
+    
+    let savedTimes = { s1: 0, s2: 10, sSub: 30, g1: 0, g2: 10, gSub: 30 };
+    let currentRule = 'stopwatch';
+    let myTurn = 1; 
+    let activePlayer = 0; 
+    let timerId = null;
+    let gameState = 'ready';
+    let moveCount = 0; 
 
-  let peer = null;
-  let activeConn = null;
-  const connBadge = document.getElementById("connBadge");
-  const qrPanel = document.getElementById("qrPanel");
-  const qrTitle = document.getElementById("qrTitle");
-  const qrSub = document.getElementById("qrSub");
+    let players = {
+        1: { mainMin: 0, turnElapsed: 0, mainSec: 0, byo: 0, initialSub: 0, isByoyomi: false, thinkSec: 0, thinkCount: 0, inThinking: false, currentThinkSec: 0 },
+        2: { mainMin: 0, turnElapsed: 0, mainSec: 0, byo: 0, initialSub: 0, isByoyomi: false, thinkSec: 0, thinkCount: 0, inThinking: false, currentThinkSec: 0 }
+    };
 
-  function sendPacket(obj) {
-    if (activeConn && activeConn.open) {
-      try { activeConn.send(obj); } catch (e) {}
+    /* --- PeerJS ＆ QRスキャナー無線連携 --- */
+    let peer = null;
+    let conn = null;
+    let targetPeerId = null;
+    let qrStream = null;
+    let qrScanRaf = null;
+
+    function updateLinkUI(isConnected, text) {
+        const settingsStatus = document.getElementById('settings-link-status');
+        const clockBadge = document.getElementById('clock-link-badge');
+        if (settingsStatus) {
+            settingsStatus.textContent = text;
+            settingsStatus.className = isConnected ? 'link-status-box connected' : 'link-status-box';
+        }
+        if (clockBadge) {
+            clockBadge.textContent = isConnected ? '🟢 カメラ連携中' : '未連携';
+            clockBadge.className = isConnected ? 'connected' : '';
+        }
     }
-  }
 
-  function initPeer() {
-    if (typeof Peer === "undefined") return;
-    peer = new Peer(roomId, { debug: 0 });
-    peer.on("connection", (conn) => {
-      activeConn = conn;
-      conn.on("open", () => {
-        connBadge.textContent = "🟢 カメラ端末と連携中";
-        connBadge.className = "badge ok";
-        qrPanel.classList.add("connected");
-        qrTitle.textContent = "🟢 カメラ側iPadと無線接続完了！";
-        qrSub.textContent = "時計をタップした瞬間の盤面が自動で棋譜に記録されます。";
-        sendPacket({ type: "CLOCK_SYNC", initMs, incMs, senteMs, goteMs, moveCount, turn });
-      });
-      conn.on("close", () => {
-        connBadge.textContent = "切断（再読込で再接続）";
-        connBadge.className = "badge";
-        qrPanel.classList.remove("connected");
-      });
+    function connectToCameraPeer(peerId) {
+        targetPeerId = peerId;
+        updateLinkUI(false, '🔄 記譜カメラへ接続中...');
+        if (peer) { try { peer.destroy(); } catch (e) {} }
+        peer = new Peer();
+        peer.on('open', function() {
+            conn = peer.connect(peerId, { reliable: true });
+            conn.on('open', function() {
+                updateLinkUI(true, '🟢 記譜カメラと無線連携完了！');
+                playBeep('short');
+                conn.send({ type: 'CLOCK_HELLO', timestamp: Date.now() });
+            });
+            conn.on('close', function() {
+                updateLinkUI(false, '⚠️ カメラとの接続が切れました（再連携可能）');
+            });
+            conn.on('error', function() {
+                updateLinkUI(false, '❌ 接続エラー：もう一度QRを読み込んでください');
+            });
+        });
+        peer.on('error', function() {
+            updateLinkUI(false, '❌ 通信エラー：ネット接続を確認してください');
+        });
+    }
+
+    function notifyCameraClockPressed(pressedPlayerId, nextPlayerId, currentMoveCount) {
+        if (conn && conn.open) {
+            conn.send({
+                type: 'CLOCK_PRESSED',
+                moveCount: currentMoveCount,
+                pressedBy: pressedPlayerId,
+                nextPlayer: nextPlayerId,
+                senteTime: formatTime(1).timeStr,
+                goteTime: formatTime(2).timeStr,
+                timestamp: Date.now()
+            });
+        }
+    }
+
+    async function openQrScanner() {
+        const modal = document.getElementById('qr-scanner-modal');
+        const video = document.getElementById('qr-video');
+        const msg = document.getElementById('qr-scan-msg');
+        modal.style.display = 'flex';
+        msg.textContent = 'カメラ起動中...';
+        try {
+            qrStream = await navigator.mediaDevices.getUserMedia({
+                video: { facingMode: { ideal: 'environment' } },
+                audio: false
+            });
+            video.srcObject = qrStream;
+            await video.play();
+            msg.textContent = 'カメラアプリのQRコードを枠内に映してください';
+            scanQrLoop();
+        } catch (err) {
+            msg.textContent = 'カメラ起動エラー: ' + err.message;
+        }
+    }
+
+    function scanQrLoop() {
+        const video = document.getElementById('qr-video');
+        const canvas = document.getElementById('qr-canvas');
+        const msg = document.getElementById('qr-scan-msg');
+        if (!qrStream) return;
+
+        if (video.readyState === video.HAVE_ENOUGH_DATA && typeof jsQR === 'function') {
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            const ctx = canvas.getContext('2d', { willReadFrequently: true });
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+            const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            const code = jsQR(imgData.data, imgData.width, imgData.height, { inversionAttempts: 'dontInvert' });
+            if (code && code.data && code.data.startsWith('SHOGI_PEER:')) {
+                const peerId = code.data.replace('SHOGI_PEER:', '').trim();
+                msg.textContent = '✅ QR検出！接続しています...';
+                closeQrScanner();
+                connectToCameraPeer(peerId);
+                return;
+            }
+        }
+        qrScanRaf = requestAnimationFrame(scanQrLoop);
+    }
+
+    function closeQrScanner() {
+        if (qrScanRaf) { cancelAnimationFrame(qrScanRaf); qrScanRaf = null; }
+        if (qrStream) {
+            qrStream.getTracks().forEach(t => t.stop());
+            qrStream = null;
+        }
+        const video = document.getElementById('qr-video');
+        if (video) video.srcObject = null;
+        document.getElementById('qr-scanner-modal').style.display = 'none';
+    }
+
+    /* --- 既存の対局時計ロジック --- */
+    function createOptions(max) {
+        let html = '';
+        for(let i=0; i<=max; i++) {
+            html += `<option value="${i}">${i}</option>`;
+        }
+        return html;
+    }
+
+    function initSelects(mode) {
+        const isFischer = mode === 'fischer';
+        const max1 = isFischer ? 59 : 10; 
+        
+        ['senteMain1', 'goteMain1'].forEach(id => {
+            const el = document.getElementById(id);
+            const val = el.value; 
+            el.innerHTML = createOptions(max1);
+            if (val && val <= max1) el.value = val;
+        });
+
+        ['senteMain2', 'goteMain2'].forEach(id => {
+            const el = document.getElementById(id);
+            if(el.options.length === 0) {
+                el.innerHTML = createOptions(59);
+            }
+        });
+
+        ['senteSub', 'goteSub', 'senteThinkSec', 'goteThinkSec'].forEach(id => {
+            const el = document.getElementById(id);
+            if(el.options.length <= 60) {
+                const val = el.value;
+                el.innerHTML = createOptions(60);
+                if (val && val <= 60) el.value = val;
+            }
+        });
+
+        ['senteThinkCount', 'goteThinkCount'].forEach(id => {
+            const el = document.getElementById(id);
+            if(el.options.length === 0) {
+                el.innerHTML = createOptions(10);
+            }
+        });
+    }
+
+    function setSelectValue(id, value) {
+        const el = document.getElementById(id);
+        if (el) el.value = value;
+    }
+
+    initSelects('stopwatch');
+    setSelectValue('senteMain2', 10);
+    setSelectValue('goteMain2', 10);
+    setSelectValue('senteSub', 30);
+    setSelectValue('goteSub', 30);
+    setSelectValue('senteThinkSec', 60);
+    setSelectValue('goteThinkSec', 60);
+    setSelectValue('senteThinkCount', 1);
+    setSelectValue('goteThinkCount', 1);
+
+    const AudioContext = window.AudioContext || window.webkitAudioContext;
+    let audioCtx = null;
+    let currentOscillator = null;
+
+    function playBeep(type = 'short') {
+        if (!audioCtx) audioCtx = new AudioContext();
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        
+        stopBeep();
+
+        const oscillator = audioCtx.createOscillator();
+        const gainNode = audioCtx.createGain();
+        
+        oscillator.connect(gainNode);
+        gainNode.connect(audioCtx.destination);
+        
+        if (type === 'short') {
+            oscillator.type = 'sine';
+            oscillator.frequency.setValueAtTime(880, audioCtx.currentTime); 
+            gainNode.gain.setValueAtTime(0.1, audioCtx.currentTime);
+            oscillator.start();
+            oscillator.stop(audioCtx.currentTime + 0.12); 
+        } else if (type === 'long') {
+            oscillator.type = 'sine';
+            oscillator.frequency.setValueAtTime(880, audioCtx.currentTime); 
+            gainNode.gain.setValueAtTime(0.1, audioCtx.currentTime);
+            oscillator.start();
+            oscillator.stop(audioCtx.currentTime + 1.05); 
+            currentOscillator = oscillator;
+        } else if (type === 'timeup') {
+            oscillator.type = 'sine';
+            oscillator.frequency.setValueAtTime(440, audioCtx.currentTime); 
+            gainNode.gain.setValueAtTime(0.15, audioCtx.currentTime);
+            oscillator.start();
+            oscillator.stop(audioCtx.currentTime + 1.5); 
+        }
+    }
+
+    function stopBeep() {
+        if (currentOscillator) {
+            try { currentOscillator.stop(); } catch(e) {}
+            currentOscillator = null;
+        }
+    }
+
+    function unlockAudio() {
+        if (!audioCtx) audioCtx = new AudioContext();
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+    }
+
+    let wakeLock = null;
+    async function requestWakeLock() {
+        try {
+            if ('wakeLock' in navigator && wakeLock === null) {
+                wakeLock = await navigator.wakeLock.request('screen');
+            }
+        } catch (err) {
+            console.warn(`Wake Lockエラー: ${err.message}`);
+        }
+    }
+    function releaseWakeLock() {
+        if (wakeLock !== null) {
+            wakeLock.release().then(() => { wakeLock = null; });
+        }
+    }
+
+    ruleMode.addEventListener('change', () => {
+        const mode = ruleMode.value;
+        const isFischer = mode === 'fischer';
+        const isConsideration = mode === 'consideration';
+
+        if (mode === 'stopwatch') {
+            subTimeBoxes.forEach(box => box.style.display = 'none');
+            thinkTimeBoxes.forEach(box => box.style.display = 'none');
+        } else {
+            subTimeBoxes.forEach(box => box.style.display = 'block');
+            subTimeLabels.forEach(label => label.textContent = isFischer ? '加算' : '秒読み');
+            thinkTimeBoxes.forEach(box => box.style.display = isConsideration ? 'block' : 'none');
+        }
+
+        labels1.forEach(el => el.textContent = isFischer ? '分' : '時間');
+        labels2.forEach(el => el.textContent = isFischer ? '秒' : '分');
+
+        initSelects(mode);
+
+        if (isFischer && currentRule !== 'fischer') {
+            savedTimes = {
+                s1: document.getElementById('senteMain1').value, s2: document.getElementById('senteMain2').value, sSub: document.getElementById('senteSub').value,
+                g1: document.getElementById('goteMain1').value, g2: document.getElementById('goteMain2').value, gSub: document.getElementById('goteSub').value
+            };
+            setSelectValue('senteMain1', 5); setSelectValue('senteMain2', 0); setSelectValue('senteSub', 5);
+            setSelectValue('goteMain1', 5); setSelectValue('goteMain2', 0); setSelectValue('goteSub', 5);
+        } else if (!isFischer && currentRule === 'fischer') {
+            setSelectValue('senteMain1', savedTimes.s1); setSelectValue('senteMain2', savedTimes.s2); setSelectValue('senteSub', savedTimes.sSub);
+            setSelectValue('goteMain1', savedTimes.g1); setSelectValue('goteMain2', savedTimes.g2); setSelectValue('goteSub', savedTimes.gSub);
+        }
+        
+        currentRule = mode;
+        applySettings();
     });
-  }
-  initPeer();
 
-  let audioCtx = null;
-  function beep(freq, dur) {
-    try {
-      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      if (audioCtx.state === "suspended") audioCtx.resume();
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
-      osc.type = "triangle";
-      osc.frequency.value = freq;
-      gain.gain.setValueAtTime(0.18, audioCtx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
-      osc.connect(gain);
-      gain.connect(audioCtx.destination);
-      osc.start();
-      osc.stop(audioCtx.currentTime + dur);
-    } catch (e) {}
-  }
+    document.querySelectorAll('select').forEach(select => {
+        select.addEventListener('change', applySettings);
+    });
 
-  let initMs = 180000, incMs = 2000;
-  let senteMs = initMs, goteMs = initMs;
-  let turn = null; // null = 未開始, "sente" | "gote"
-  let paused = false;
-  let gameOver = false;
-  let moveCount = 0;
-  let lastTick = performance.now();
-  let lastBeepSec = -1;
+    function applySettings() {
+        const mode = ruleMode.value;
+        const isFischer = mode === 'fischer';
+        const isConsideration = mode === 'consideration';
+        
+        const sVal1 = parseInt(document.getElementById('senteMain1').value) || 0;
+        const sVal2 = parseInt(document.getElementById('senteMain2').value) || 0;
+        const sSub = parseInt(document.getElementById('senteSub').value) || 0;
+        const sThinkSec = isConsideration ? (parseInt(document.getElementById('senteThinkSec').value) || 0) : 0;
+        const sThinkCount = isConsideration ? (parseInt(document.getElementById('senteThinkCount').value) || 0) : 0;
 
-  const padSente = document.getElementById("padSente");
-  const padGote = document.getElementById("padGote");
-  const timeSente = document.getElementById("timeSente");
-  const timeGote = document.getElementById("timeGote");
-  const subSente = document.getElementById("subSente");
-  const subGote = document.getElementById("subGote");
-  const hintSente = document.getElementById("hintSente");
-  const hintGote = document.getElementById("hintGote");
+        const gVal1 = parseInt(document.getElementById('goteMain1').value) || 0;
+        const gVal2 = parseInt(document.getElementById('goteMain2').value) || 0;
+        const gSub = parseInt(document.getElementById('goteSub').value) || 0;
+        const gThinkSec = isConsideration ? (parseInt(document.getElementById('goteThinkSec').value) || 0) : 0;
+        const gThinkCount = isConsideration ? (parseInt(document.getElementById('goteThinkCount').value) || 0) : 0;
+        
+        let sMainSec = 0, gMainSec = 0;
+        let sMainMinForDisplay = 0, gMainMinForDisplay = 0;
 
-  function fmt(ms) {
-    const clamped = Math.max(0, ms);
-    const totalTenths = Math.floor(clamped / 100);
-    const m = Math.floor(totalTenths / 600);
-    const s = Math.floor((totalTenths % 600) / 10);
-    const t = totalTenths % 10;
-    return String(m).padStart(2, "0") + ":" + String(s).padStart(2, "0") + "." + t;
-  }
-
-  function render() {
-    timeSente.textContent = fmt(senteMs);
-    timeGote.textContent = fmt(goteMs);
-    const incSec = Math.round(incMs / 1000);
-    subSente.textContent = "加算 +" + incSec + "秒 / 合計 " + moveCount + "手";
-    subGote.textContent = "加算 +" + incSec + "秒 / 合計 " + moveCount + "手";
-
-    padSente.className = "pad" + (turn === null && !gameOver ? " waiting" : (turn === "sente" && !paused && !gameOver ? (senteMs < 10000 ? " low" : " active") : ""));
-    padGote.className = "pad" + (turn === "gote" && !paused && !gameOver ? (goteMs < 10000 ? " low" : " active") : "");
-
-    if (gameOver) {
-      hintSente.textContent = senteMs <= 0 ? "時間切れ" : "終局";
-      hintGote.textContent = goteMs <= 0 ? "時間切れ" : "終局";
-    } else if (turn === null) {
-      hintSente.textContent = "先手が指したらここをタップ";
-      hintGote.textContent = "開始待ち";
-    } else if (paused) {
-      hintSente.textContent = "一時停止中";
-      hintGote.textContent = "一時停止中";
-    } else {
-      hintSente.textContent = turn === "sente" ? "指したらタップ！" : "相手番";
-      hintGote.textContent = turn === "gote" ? "指したらタップ！" : "相手番";
-    }
-  }
-
-  function handleTap(side) {
-    if (gameOver || paused) return;
-    if (turn === null) {
-      if (side !== "sente") return;
-      moveCount = 1;
-      senteMs += incMs;
-      turn = "gote";
-      lastTick = performance.now();
-      lastBeepSec = -1;
-      beep(880, 0.06);
-      sendPacket({ type: "CLOCK_TAP", movedSide: "sente", nextTurn: "gote", moveNumber: moveCount, senteMs, goteMs, ts: Date.now() });
-      render();
-      return;
-    }
-    if (turn !== side) return;
-    moveCount += 1;
-    if (side === "sente") {
-      senteMs += incMs;
-      turn = "gote";
-    } else {
-      goteMs += incMs;
-      turn = "sente";
-    }
-    lastTick = performance.now();
-    lastBeepSec = -1;
-    beep(side === "sente" ? 880 : 660, 0.06);
-    sendPacket({ type: "CLOCK_TAP", movedSide: side, nextTurn: turn, moveNumber: moveCount, senteMs, goteMs, ts: Date.now() });
-    render();
-  }
-
-  padSente.addEventListener("pointerdown", (e) => { e.preventDefault(); handleTap("sente"); });
-  padGote.addEventListener("pointerdown", (e) => { e.preventDefault(); handleTap("gote"); });
-
-  document.getElementById("ruleSelect").addEventListener("change", (e) => {
-    const [sec, inc] = e.target.value.split(",").map(Number);
-    initMs = sec * 1000;
-    incMs = inc * 1000;
-    resetClock();
-  });
-
-  function resetClock() {
-    senteMs = initMs;
-    goteMs = initMs;
-    turn = null;
-    paused = false;
-    gameOver = false;
-    moveCount = 0;
-    lastBeepSec = -1;
-    document.getElementById("btnPause").textContent = "一時停止";
-    sendPacket({ type: "CLOCK_RESET", initMs, incMs });
-    render();
-  }
-
-  document.getElementById("btnReset").addEventListener("click", resetClock);
-  document.getElementById("btnPause").addEventListener("click", () => {
-    if (turn === null || gameOver) return;
-    paused = !paused;
-    lastTick = performance.now();
-    document.getElementById("btnPause").textContent = paused ? "再開" : "一時停止";
-    render();
-  });
-
-  document.getElementById("btnFinish").addEventListener("click", () => {
-    if (gameOver) return;
-    gameOver = true;
-    beep(440, 0.25);
-    sendPacket({ type: "GAME_END", reason: "manual", moveCount, ts: Date.now() });
-    render();
-  });
-
-  setInterval(() => {
-    const now = performance.now();
-    const dt = now - lastTick;
-    lastTick = now;
-    if (turn && !paused && !gameOver) {
-      if (turn === "sente") {
-        senteMs -= dt;
-        if (senteMs > 0 && senteMs < 10000) {
-          const sec = Math.ceil(senteMs / 1000);
-          if (sec !== lastBeepSec) { lastBeepSec = sec; beep(1100, 0.04); }
+        if (isFischer) {
+            sMainSec = (sVal1 * 60) + sVal2;
+            gMainSec = (gVal1 * 60) + gVal2;
+        } else {
+            sMainSec = (sVal1 * 3600) + (sVal2 * 60);
+            gMainSec = (gVal1 * 3600) + (gVal2 * 60);
+            sMainMinForDisplay = (sVal1 * 60) + sVal2;
+            gMainMinForDisplay = (gVal1 * 60) + gVal2;
         }
-        if (senteMs <= 0) {
-          senteMs = 0; gameOver = true; beep(300, 0.4);
-          sendPacket({ type: "GAME_END", reason: "timeout_sente", moveCount, ts: Date.now() });
-        }
-      } else {
-        goteMs -= dt;
-        if (goteMs > 0 && goteMs < 10000) {
-          const sec = Math.ceil(goteMs / 1000);
-          if (sec !== lastBeepSec) { lastBeepSec = sec; beep(1100, 0.04); }
-        }
-        if (goteMs <= 0) {
-          goteMs = 0; gameOver = true; beep(300, 0.4);
-          sendPacket({ type: "GAME_END", reason: "timeout_gote", moveCount, ts: Date.now() });
-        }
-      }
-      render();
+        
+        players[1] = { mainMin: sMainMinForDisplay, turnElapsed: 0, mainSec: sMainSec, byo: sSub, initialSub: sSub, isByoyomi: false, thinkSec: sThinkSec, thinkCount: sThinkCount, inThinking: false, currentThinkSec: 0 };
+        players[2] = { mainMin: gMainMinForDisplay, turnElapsed: 0, mainSec: gMainSec, byo: gSub, initialSub: gSub, isByoyomi: false, thinkSec: gThinkSec, thinkCount: gThinkCount, inThinking: false, currentThinkSec: 0 };
+        updateDisplay();
     }
-  }, 50);
 
-  render();
-})();
+    function formatTime(playerId) {
+        let p = players[playerId];
+        const mode = ruleMode.value;
+        let timeStr = "";
+        let labelStr = "";
+
+        if (mode === 'stopwatch') {
+            labelStr = "ストップウォッチ";
+            if (p.mainMin <= 0 && p.turnElapsed === 0) {
+                timeStr = "00:00";
+            } else {
+                let currentM = p.turnElapsed === 0 ? p.mainMin : p.mainMin - 1;
+                let s = p.turnElapsed === 0 ? 0 : 60 - p.turnElapsed;
+                let h = Math.floor(currentM / 60);
+                let m = currentM % 60;
+                if (h > 0) {
+                    timeStr = `${h}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+                } else {
+                    timeStr = `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+                }
+            }
+        } else if (mode === 'consideration') {
+            if (p.inThinking) {
+                labelStr = `考慮時間 (残${p.thinkCount}回)`;
+                let m = Math.floor(p.currentThinkSec / 60);
+                let s = p.currentThinkSec % 60;
+                timeStr = `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+            } else {
+                labelStr = p.isByoyomi ? `秒読み (考慮${p.thinkCount}回)` : `考慮時間方式 (考慮${p.thinkCount}回)`;
+                let total = p.isByoyomi ? p.byo : p.mainSec;
+                let h = Math.floor(total / 3600);
+                let m = Math.floor((total % 3600) / 60);
+                let s = total % 60;
+                if (h > 0) {
+                    timeStr = `${h}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+                } else {
+                    timeStr = `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+                }
+            }
+        } else {
+            labelStr = p.isByoyomi ? "秒読み" : (mode === 'fischer' ? "フィッシャー" : "チェスクロック");
+            let total = p.isByoyomi ? p.byo : p.mainSec;
+            let h = Math.floor(total / 3600);
+            let m = Math.floor((total % 3600) / 60);
+            let s = total % 60;
+            if (h > 0) {
+                timeStr = `${h}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+            } else {
+                timeStr = `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+            }
+        }
+        return { timeStr, labelStr };
+    }
+
+    function updatePlayerArea(pos, playerId) {
+        const { timeStr, labelStr } = formatTime(playerId);
+        document.getElementById(`${pos}-time`).textContent = timeStr;
+        document.getElementById(`${pos}-label`).textContent = labelStr;
+        const isActive = (gameState === 'playing' && activePlayer === playerId);
+        const el = document.getElementById(`${pos}-area`);
+        el.className = isActive ? 'player active' : 'player';
+    }
+
+    function updateDisplay() {
+        updatePlayerArea('bottom', myTurn);
+        updatePlayerArea('top', 3 - myTurn);
+        moveCounterDisplay.textContent = moveCount + "手目";
+    }
+
+    function goToClockScreen() {
+        unlockAudio(); 
+        settingsScreen.classList.remove('active');
+        clockScreen.classList.add('active');
+        
+        if (gameState === 'ready') {
+            centerBtnText.style.opacity = '0';
+            centerBtnText.style.pointerEvents = 'none';
+            gearBtn.style.display = "block";
+            moveCount = 0; 
+        } else if (gameState === 'paused') {
+            centerBtnText.style.opacity = '1';
+            centerBtnText.style.pointerEvents = 'auto';
+            centerBtnText.textContent = "▶ 再開";
+            centerBtnText.style.color = "#ffeb3b";
+            gearBtn.style.display = "block";
+        }
+        updateDisplay();
+    }
+
+    function returnToSettings() {
+        stopBeep();
+        if (gameState === 'playing') pauseGame();
+        clockScreen.classList.remove('active');
+        settingsScreen.classList.add('active');
+    }
+
+    function handleCenterClick() {
+        unlockAudio();
+        if (gameState === 'paused') {
+            requestWakeLock();
+            gameState = 'playing';
+            centerBtnText.textContent = "⏸ 一時停止";
+            centerBtnText.style.color = "white";
+            gearBtn.style.display = "none";
+            startTimer();
+        } else if (gameState === 'playing') {
+            pauseGame();
+        }
+    }
+
+    function handleAreaClick(pos) {
+        const clickedPlayerId = pos === 'bottom' ? myTurn : (3 - myTurn);
+
+        if (gameState === 'ready') {
+            unlockAudio();
+            requestWakeLock();
+            
+            gameState = 'playing';
+            activePlayer = clickedPlayerId === 1 ? 2 : 1;
+            moveCount = 1; 
+
+            // 1手目を指して時計を押した瞬間にカメラへ無線通知
+            notifyCameraClockPressed(clickedPlayerId, activePlayer, moveCount);
+            
+            centerBtnText.style.opacity = '1';
+            centerBtnText.style.pointerEvents = 'auto';
+            centerBtnText.textContent = "⏸ 一時停止";
+            centerBtnText.style.color = "white";
+            gearBtn.style.display = "none";
+            startTimer();
+            return;
+        }
+
+        if (gameState !== 'playing') return;
+        
+        if (activePlayer === clickedPlayerId) {
+            switchTurn(clickedPlayerId);
+        }
+    }
+
+    function switchTurn(clickedPlayerId) {
+        stopBeep();
+        let p = players[activePlayer];
+        const mode = ruleMode.value;
+
+        if (mode === 'stopwatch') {
+            p.turnElapsed = 0;
+        } else if (mode === 'chess' || mode === 'consideration') {
+            p.inThinking = false;
+            if (p.isByoyomi) p.byo = p.initialSub;
+        } else if (mode === 'fischer') {
+            p.mainSec += p.initialSub;
+        }
+        
+        activePlayer = activePlayer === 1 ? 2 : 1;
+        moveCount++; 
+
+        // 時計が押された瞬間に記譜カメラへ無線通知
+        notifyCameraClockPressed(clickedPlayerId, activePlayer, moveCount);
+
+        updateDisplay();
+    }
+
+    function startTimer() {
+        if (timerId) clearInterval(timerId);
+        timerId = setInterval(() => {
+            let p = players[activePlayer];
+            const mode = ruleMode.value;
+
+            if (mode === 'stopwatch') {
+                if (p.mainMin > 0) {
+                    p.turnElapsed++;
+                    let secLeft = 60 - p.turnElapsed;
+                    if (p.mainMin < 10 && p.mainMin > 1) {
+                        if (secLeft === 30 || secLeft === 20 || secLeft === 10 || secLeft === 5 || secLeft === 0) playBeep('short');
+                    } else if (p.mainMin === 1) {
+                        if (secLeft === 30 || secLeft === 20 || (secLeft <= 10 && secLeft >= 6)) playBeep('short');
+                        else if (secLeft <= 5 && secLeft >= 0) playBeep('long');
+                    }
+                    if (p.turnElapsed >= 60) { p.mainMin--; p.turnElapsed = 0; }
+                } else {
+                    timeUp(activePlayer === 1 ? '後手' : '先手');
+                    return;
+                }
+            } else if (mode === 'chess') {
+                if (!p.isByoyomi) {
+                    p.mainSec--;
+                    if (p.mainSec <= 0) {
+                        if (p.initialSub > 0) { p.isByoyomi = true; p.byo = p.initialSub; playBeep('short'); }
+                        else { timeUp(activePlayer === 1 ? '後手' : '先手'); return; }
+                    }
+                } else {
+                    p.byo--;
+                    let sec = p.byo;
+                    if (sec === 30 || sec === 20 || (sec <= 10 && sec >= 6)) playBeep('short');
+                    else if (sec <= 5 && sec >= 0) playBeep('long');
+                    if (p.byo <= 0) { timeUp(activePlayer === 1 ? '後手' : '先手'); return; }
+                }
+            } else if (mode === 'consideration') {
+                if (!p.isByoyomi) {
+                    p.mainSec--;
+                    if (p.mainSec <= 0) {
+                        if (p.initialSub > 0) { p.isByoyomi = true; p.byo = p.initialSub; playBeep('short'); }
+                        else { timeUp(activePlayer === 1 ? '後手' : '先手'); return; }
+                    }
+                } else if (p.inThinking) {
+                    p.currentThinkSec--;
+                    let sec = p.currentThinkSec;
+                    if (sec === 30 || sec === 20 || sec === 10 || sec === 5 || sec === 0) playBeep('short');
+                    if (p.currentThinkSec <= 0) {
+                        if (p.thinkCount > 0) { p.thinkCount--; p.currentThinkSec = p.thinkSec; playBeep('short'); }
+                        else { p.inThinking = false; p.byo = p.initialSub; }
+                    }
+                } else {
+                    p.byo--;
+                    let sec = p.byo;
+                    if (sec <= 0) {
+                        if (p.thinkCount > 0) { p.thinkCount--; p.inThinking = true; p.currentThinkSec = p.thinkSec; playBeep('short'); }
+                        else { timeUp(activePlayer === 1 ? '後手' : '先手'); return; }
+                    } else {
+                        if (p.thinkCount > 0) {
+                            if (sec === 30 || sec === 20 || sec === 10 || sec === 5) playBeep('short');
+                        } else {
+                            if (sec <= 10 && sec >= 6) playBeep('short');
+                            else if (sec <= 5 && sec >= 0) playBeep('long');
+                        }
+                    }
+                }
+            } else if (mode === 'fischer') {
+                p.mainSec--;
+                let sec = p.mainSec;
+                if (sec === 60 || sec === 30 || sec === 20 || (sec <= 10 && sec >= 6)) playBeep('short');
+                else if (sec <= 5 && sec >= 0) playBeep('long');
+                if (p.mainSec <= 0) { timeUp(activePlayer === 1 ? '後手' : '先手'); return; }
+            }
+            updateDisplay();
+        }, 1000);
+        updateDisplay();
+    }
+
+    function pauseGame() {
+        stopBeep();
+        clearInterval(timerId);
+        timerId = null;
+        gameState = 'paused';
+        releaseWakeLock(); 
+        centerBtnText.textContent = "▶ 再開";
+        centerBtnText.style.color = "#ffeb3b";
+        gearBtn.style.display = "block";
+        updateDisplay();
+    }
+
+    function resetGame() {
+        stopBeep();
+        clearInterval(timerId);
+        timerId = null;
+        gameState = 'ready';
+        activePlayer = 0;
+        moveCount = 0; 
+        releaseWakeLock(); 
+        centerBtnText.style.opacity = '0';
+        centerBtnText.style.pointerEvents = 'none';
+        applySettings();
+        alert("時間を初期化しました。");
+    }
+
+    function timeUp(winner) {
+        stopBeep();
+        clearInterval(timerId);
+        timerId = null;
+        gameState = 'ready';
+        activePlayer = 0;
+        releaseWakeLock(); 
+        playBeep('timeup'); 
+        updateDisplay(); 
+        setTimeout(() => {
+            alert(`時間切れ！ ${winner}の勝ちです。`);
+            returnToSettings();
+        }, 100);
+    }
+
+    applySettings();
 </script>
 </body>
 </html>
