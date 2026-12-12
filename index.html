@@ -3137,7 +3137,7 @@ window.replaceLastDropPiece = function(newPiece) {
   }
   #helpCard {
     background: #ffffff; color: #1e293b; width: 100%;
-    max-width: 540px; max-height: 86vh; overflow-y: auto;
+    max-width: 560px; max-height: 88vh; overflow-y: auto;
     border-radius: 16px; padding: 18px 20px;
     box-shadow: 0 12px 32px rgba(0,0,0,0.35);
     font-size: 14px; line-height: 1.65;
@@ -3146,17 +3146,33 @@ window.replaceLastDropPiece = function(newPiece) {
     margin: 0 0 10px; font-size: 18px; color: #0f172a;
     border-bottom: 2px solid #e2e8f0; padding-bottom: 8px;
   }
+  .help-tabs {
+    display: flex; gap: 8px; margin-bottom: 12px;
+  }
+  .help-tab {
+    flex: 1; padding: 9px 10px; border: 2px solid #cbd5e1;
+    border-radius: 10px; background: #f8fafc; color: #334155;
+    font-size: 13px; font-weight: 700; cursor: pointer;
+  }
+  .help-tab.active {
+    border-color: #2563eb; background: #eff6ff; color: #1d4ed8;
+  }
   #helpCard h3 {
     margin: 14px 0 6px; font-size: 15px; color: #1d4ed8;
   }
   #helpCard ol, #helpCard ul {
     margin: 4px 0 8px; padding-left: 20px;
   }
-  #helpCard li { margin-bottom: 5px; }
+  #helpCard li { margin-bottom: 6px; }
   .help-badge {
     display: inline-block; padding: 1px 7px; border-radius: 6px;
     background: #eff6ff; color: #1d4ed8; font-weight: 700;
     font-size: 12px;
+  }
+  .help-note {
+    background: #f8fafc; border-left: 3px solid #2563eb;
+    padding: 8px 10px; border-radius: 6px; margin-top: 8px;
+    font-size: 13px; color: #334155;
   }
   #helpCloseBtn {
     width: 100%; margin-top: 14px; padding: 11px;
@@ -3167,27 +3183,52 @@ window.replaceLastDropPiece = function(newPiece) {
 <button id="helpOpenBtn" type="button">📖 使い方</button>
 <div id="helpModal" role="dialog" aria-modal="true">
   <div id="helpCard">
-    <h2>📖 将棋AI自動棋譜カメラの使い方</h2>
-    <h3>① 対局前の準備（4ステップ）</h3>
-    <ol>
-      <li><span class="help-badge">カメラ起動</span> 盤全体が真上から映る位置に固定して押します。</li>
-      <li><span class="help-badge">角を自動検出</span> 盤の4隅に緑枠を合わせます（ズレる場合は盤の4隅を直接タップして調整）。</li>
-      <li><span class="help-badge">先手位置の確認</span> 画面の上側・下側のどちらが「先手（▲）」かを選びます。</li>
-      <li><span class="help-badge">自動対局スタート</span> 初期配置に駒を並べて押すと監視が始まります。</li>
-    </ol>
-    <h3>② 対局中の指し方と合図</h3>
-    <ul>
-      <li><strong>手をしっかり引く：</strong> 駒を動かしたら、盤の上から手と袖を完全に引いてください。</li>
-      <li><strong>撮影の合図：</strong> 手が抜けると「ピッ」と鳴り、ステータス欄に<strong>「📸 撮影OK！次は【▽後手番】指してOK」</strong>と出ます。AI解析の完了を待たずに次の手を指せます。</li>
-      <li><strong>記録完了の表示：</strong> 解析が終わると<strong>「✅ ○手目 記録完了：▲７六歩 ｜ 次は【▽後手番】指してOK」</strong>に切り替わります。</li>
-    </ul>
-    <h3>③ 誤記録されたとき・別の盤を使うとき</h3>
-    <ul>
-      <li><strong>間違った手が記録された：</strong> 「1手戻す」を押してから、盤上の駒を正しい位置に直してください。</li>
-      <li><strong>持ち駒を打つとき：</strong> 駒の文字が読める向きで、マスの枠内にまっすぐ置いてください。</li>
-      <li><strong>別の盤・駒を使うとき：</strong> 場所や盤を変えたら、必ず「角を自動検出」で4隅を合わせ直してからスタートしてください。</li>
-    </ul>
-    <button id="helpCloseBtn" type="button">閉じる（対局画面へ戻る）</button>
+    <h2>📖 アプリの使い方ガイド</h2>
+    <div class="help-tabs">
+      <button type="button" class="help-tab active" data-tab="cam">📷 カメラ対局</button>
+      <button type="button" class="help-tab" data-tab="dojo">🏯 道場の使い方</button>
+    </div>
+
+    <div id="helpPanelCam">
+      <h3>① 対局前の準備（3ステップ）</h3>
+      <ol>
+        <li><span class="help-badge">カメラ起動</span> 盤全体が真上から映る位置に固定して押します。</li>
+        <li><span class="help-badge">角を自動検出</span> 盤の4隅に緑枠を合わせます（ズレる場合は盤の4隅を直接タップして調整）。</li>
+        <li><span class="help-badge">自動対局スタート</span> 初期配置に駒を並べて押すと監視が始まります（駒の向きから先手・後手を自動で認識します）。</li>
+      </ol>
+      <h3>② 対局中の指し方と合図</h3>
+      <ul>
+        <li><strong>手をしっかり引く：</strong> 駒を動かしたら、盤の上から手と袖を完全に引いてください。</li>
+        <li><strong>撮影の合図：</strong> 手が抜けると「ピッ」と鳴り、ステータス欄に<strong>「📸 撮影OK！次は【▽後手番】指してOK」</strong>と出ます。AI解析の完了を待たずに次の手を指せます。</li>
+        <li><strong>記録完了の表示：</strong> 解析が終わると<strong>「✅ ○手目 記録完了：▲７六歩 ｜ 次は【▽後手番】指してOK」</strong>に切り替わります。</li>
+      </ul>
+      <h3>③ 誤記録されたとき・別の盤を使うとき</h3>
+      <ul>
+        <li><strong>間違った手が記録された：</strong> 「1手戻す」を押してから、盤上の駒を正しい位置に直してください。</li>
+        <li><strong>持ち駒を打つとき：</strong> 駒の文字が読める向きで、マスの枠内にまっすぐ置いてください。</li>
+        <li><strong>別の盤・駒を使うとき：</strong> 場所や盤を変えたら、必ず「角を自動検出」で4隅を合わせ直してからスタートしてください。</li>
+      </ul>
+    </div>
+
+    <div id="helpPanelDojo" style="display:none;">
+      <h3>① 道場でできること</h3>
+      <ul>
+        <li><strong>棋譜の保存・公開：</strong> カメラで記録した棋譜を道場にアップロードし、対局記録として残せます。</li>
+        <li><strong>盤面再生・感想戦：</strong> 投稿された棋譜を1手ずつ再生しながら、別の変化手順を並べて検討できます。</li>
+        <li><strong>対局の共有・振り返り：</strong> 対局者や仲間と棋譜を共有し、ポイントになった局面にコメントやメモを残せます。</li>
+      </ul>
+      <h3>② 記録した棋譜のアップロード方法</h3>
+      <ol>
+        <li><strong>棋譜をコピーする：</strong> 対局が終わったら、カメラ画面の棋譜欄にある<span class="help-badge">棋譜コピー</span>（またはKIF出力）ボタンを押して記録された棋譜をコピーします。</li>
+        <li><strong>道場ページを開く：</strong> 画面上のリンクやメニューから「道場」ページへ移動します。</li>
+        <li><strong>貼り付けて投稿する：</strong> 道場の<span class="help-badge">棋譜アップロード</span>（新規投稿）欄にコピーした棋譜を貼り付け、対局者名やタイトルを入力して登録します。</li>
+      </ol>
+      <div class="help-note">
+        <strong>💡 綺麗に記録を残すコツ：</strong> アップロード前に棋譜欄で誤認識がないか確認し、間違いがある場合は「1手戻す」や手動修正で直してからコピーすると、道場でも正確に再生できます。
+      </div>
+    </div>
+
+    <button id="helpCloseBtn" type="button">閉じる（元の画面へ戻る）</button>
   </div>
 </div>
 <script>
@@ -3195,6 +3236,9 @@ window.replaceLastDropPiece = function(newPiece) {
   const btn = document.getElementById("helpOpenBtn");
   const modal = document.getElementById("helpModal");
   const closeBtn = document.getElementById("helpCloseBtn");
+  const tabs = document.querySelectorAll(".help-tab");
+  const panelCam = document.getElementById("helpPanelCam");
+  const panelDojo = document.getElementById("helpPanelDojo");
   if (!btn || !modal) return;
   const anchor = document.getElementById("btnUndo") || document.getElementById("btnStartAuto");
   if (anchor && anchor.parentElement) {
@@ -3202,6 +3246,15 @@ window.replaceLastDropPiece = function(newPiece) {
     btn.style.marginLeft = "6px";
     anchor.parentElement.appendChild(btn);
   }
+  tabs.forEach(function(tab) {
+    tab.addEventListener("click", function() {
+      tabs.forEach(function(t) { t.classList.remove("active"); });
+      tab.classList.add("active");
+      const isCam = tab.getAttribute("data-tab") === "cam";
+      if (panelCam) panelCam.style.display = isCam ? "block" : "none";
+      if (panelDojo) panelDojo.style.display = isCam ? "none" : "block";
+    });
+  });
   btn.addEventListener("click", function() { modal.style.display = "flex"; });
   if (closeBtn) closeBtn.addEventListener("click", function() { modal.style.display = "none"; });
   modal.addEventListener("click", function(e) { if (e.target === modal) modal.style.display = "none"; });
