@@ -584,9 +584,9 @@
         if (!clsRes.ok) throw new Error("classes.json HTTP " + clsRes.status);
         classes = await clsRes.json();
 
-        statusBar.textContent = "2/2: AIモデル（shogi_model.onnx）を読み込み中...";
-        const modelRes = await fetch("./shogi_model.onnx");
-        if (!modelRes.ok) throw new Error("shogi_model.onnx HTTP " + modelRes.status);
+        statusBar.textContent = "2/2: AIモデル（shogi_model.onnx?v=1797130553）を読み込み中...";
+        const modelRes = await fetch("./shogi_model.onnx?v=1797130553");
+        if (!modelRes.ok) throw new Error("shogi_model.onnx?v=1797130553 HTTP " + modelRes.status);
         const modelBuf = await modelRes.arrayBuffer();
 
         try {
@@ -1273,9 +1273,9 @@ async function predictBoardProbs(warpedRgba) {
           for (let sx = x1 + 12; sx < x2 - 12; sx += 16) {
             const pIdx = (sy * 900 + sx) * 4;
             if (
-              Math.abs(warpedRgba[pIdx] - cachedTensorRgba[pIdx]) > 12 ||
-              Math.abs(warpedRgba[pIdx + 1] - cachedTensorRgba[pIdx + 1]) > 12 ||
-              Math.abs(warpedRgba[pIdx + 2] - cachedTensorRgba[pIdx + 2]) > 12
+              Math.abs(warpedRgba[pIdx] - cachedTensorRgba[pIdx]) > 18 ||
+              Math.abs(warpedRgba[pIdx + 1] - cachedTensorRgba[pIdx + 1]) > 18 ||
+              Math.abs(warpedRgba[pIdx + 2] - cachedTensorRgba[pIdx + 2]) > 18
             ) {
               cellChanged = true;
               break;
@@ -2974,133 +2974,8 @@ async function recordMoveFromWarped(warpedRgba, requireStrictEvidence = false, i
 
 
     if ("serviceWorker" in navigator) {
-      window.addEventListener("load", () => {
-        navigator.serviceWorker.register("./sw.js").catch((e) => console.warn("SW error:", e));
-      });
-    }
-
-  </script>
-
-  <div id="reviewModal" style="display:none; position:fixed; inset:0; background:rgba(15,17,23,0.96); z-index:9999; padding:12px; box-sizing:border-box; overflow-y:auto; color:#f0f2f5;">
-    <div style="max-width:1100px; margin:0 auto; display:flex; flex-direction:column; gap:10px;">
-      <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #2d3748; padding-bottom:8px;">
-        <div style="font-weight:bold; font-size:16px;">🎬 対局録画 ＆ 感想戦・棋譜修正モード</div>
-        <div style="display:flex; gap:8px; align-items:center;">
-          <span id="recStatusBadge" style="font-size:12px; padding:4px 8px; border-radius:6px; background:#2d3748;">録画待機中</span>
-          <button id="btnDownloadVideo" class="gray" style="padding:6px 10px; font-size:12px;" disabled>💾 動画保存(.mp4)</button>
-          <button id="btnCloseReview" style="background:#e53e3e; color:#fff; border:none; border-radius:6px; padding:6px 12px; font-weight:bold; cursor:pointer;">✕ 閉じる</button>
-        </div>
-      </div>
-
-      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(310px, 1fr)); gap:12px; align-items:start;">
-        <div style="background:#1a1d26; border:1px solid #2d3748; border-radius:10px; padding:10px;">
-          <div style="font-size:13px; font-weight:bold; margin-bottom:6px; color:#a0aec0;">📹 対局ビデオ（棋譜をタップするとその瞬間に移動）</div>
-          <video id="reviewVideo" controls playsinline style="width:100%; max-height:320px; background:#000; border-radius:8px;"></video>
-          <div id="reviewVideoNote" style="font-size:12px; color:#a0aec0; margin-top:6px;">※「▶ 自動対局スタート」を押すと自動で録画が始まります。</div>
-        </div>
-
-        <div style="background:#1a1d26; border:1px solid #2d3748; border-radius:10px; padding:10px; display:flex; flex-direction:column; gap:8px;">
-          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
-            <span id="editStepTitle" style="font-weight:bold; font-size:14px;">開始局面 (0手目)</span>
-            <div style="display:flex; gap:4px;">
-              <button id="btnRevFirst" class="gray" style="padding:4px 8px;">|◀</button>
-              <button id="btnRevPrev" class="gray" style="padding:4px 10px;">◀ 前</button>
-              <button id="btnRevNext" class="gray" style="padding:4px 10px;">次 ▶</button>
-              <button id="btnRevLast" class="gray" style="padding:4px 8px;">▶|</button>
-            </div>
-          </div>
-
-          <div id="editGoteHandBar" style="display:flex; flex-wrap:wrap; gap:4px; align-items:center; min-height:28px; background:#14171f; padding:4px 8px; border-radius:6px; font-size:12px;"></div>
-          <div id="editBoardGrid" style="display:grid; grid-template-columns:repeat(9, 1fr); width:100%; max-width:340px; aspect-ratio:1/1; margin:0 auto; background:#e2b46b; border:2px solid #5c3a14; user-select:none;"></div>
-          <div id="editSenteHandBar" style="display:flex; flex-wrap:wrap; gap:4px; align-items:center; min-height:28px; background:#14171f; padding:4px 8px; border-radius:6px; font-size:12px;"></div>
-
-          <div id="editGuideBar" style="font-size:12px; padding:6px 8px; border-radius:6px; background:#242936; color:#cbd5e1;">
-            下の棋譜から確認・修正したい手を選んでください。
-          </div>
-
-          <div style="display:flex; flex-wrap:wrap; gap:6px;">
-            <button id="btnFixSelectedMove" style="background:#d97706; color:#fff; border:none; border-radius:6px; padding:6px 10px; font-size:12px; font-weight:bold; cursor:pointer;" disabled>✏️ この手を盤面タップで修正</button>
-            <button id="btnAppendMove" style="background:#2563eb; color:#fff; border:none; border-radius:6px; padding:6px 10px; font-size:12px; font-weight:bold; cursor:pointer;">➕ この局面に1手追加</button>
-            <button id="btnTruncateAfter" class="gray" style="padding:6px 10px; font-size:12px;" disabled>🗑 この手以降を削除</button>
-            <button id="btnCancelEdit" class="gray" style="padding:6px 10px; font-size:12px; display:none;">キャンセル</button>
-          </div>
-
-          <div id="editKifuList" style="max-height:150px; overflow-y:auto; background:#12141b; border:1px solid #2d3748; border-radius:6px; padding:4px; font-size:13px;"></div>
-        </div>
-      </div>
-    </div>
-  </div>
-<!-- DOJO_START -->
-<section id="dojoSection" style="max-width:1280px;margin:16px auto 32px;padding:16px;background:#1e293b;border:1px solid #334155;border-radius:12px;color:#f8fafc;">
-  <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;">
-    <h2 style="margin:0;font-size:1.1rem;color:#fbbf24;">🏯 道場連携（スプレッドシート棋譜共有）</h2>
-    <span id="dojoStatusText" style="font-size:0.85rem;color:#94a3b8;">URLと合言葉を設定してください</span>
-  </div>
-  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-bottom:12px;">
-    <div>
-      <label style="display:block;font-size:0.78rem;color:#cbd5e1;margin-bottom:4px;">GAS ウェブアプリURL</label>
-      <input id="dojoGasUrl" type="url" placeholder="https://script.google.com/macros/s/.../exec" style="width:100%;box-sizing:border-box;padding:8px 10px;border-radius:8px;border:1px solid #475569;background:#0f172a;color:#f8fafc;font-size:0.85rem;">
-    </div>
-    <div>
-      <label style="display:block;font-size:0.78rem;color:#cbd5e1;margin-bottom:4px;">道場の合言葉（半角英数字など）</label>
-      <input id="dojoIdInput" type="text" placeholder="例: shogi-dojo-1" style="width:100%;box-sizing:border-box;padding:8px 10px;border-radius:8px;border:1px solid #475569;background:#0f172a;color:#f8fafc;font-size:0.85rem;">
-    </div>
-  </div>
-  <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px;">
-    <button type="button" id="dojoSaveConfigBtn" style="padding:8px 14px;border:none;border-radius:8px;background:#3b82f6;color:#fff;font-weight:bold;cursor:pointer;">⚙️ 道場設定を保存</button>
-    <button type="button" id="dojoPostKifBtn" style="padding:8px 14px;border:none;border-radius:8px;background:#10b981;color:#fff;font-weight:bold;cursor:pointer;">📤 いまの棋譜を道場に投稿する</button>
-    <button type="button" id="dojoRefreshBtn" style="padding:8px 14px;border:none;border-radius:8px;background:#6366f1;color:#fff;font-weight:bold;cursor:pointer;">🔄 一覧を更新</button>
-    <button type="button" id="dojoCopyInviteBtn" style="padding:8px 14px;border:1px solid #475569;border-radius:8px;background:#0f172a;color:#e2e8f0;font-weight:bold;cursor:pointer;">🔗 仲間用の招待URLをコピー</button>
-  </div>
-  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;align-items:start;">
-    <div>
-      <div style="font-size:0.9rem;font-weight:bold;margin-bottom:8px;color:#e2e8f0;">📋 道場の投稿棋譜一覧（最新50局）</div>
-      <div id="dojoGamesList" style="max-height:380px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding-right:4px;">
-        <div style="padding:12px;background:#0f172a;border-radius:8px;color:#94a3b8;font-size:0.85rem;">設定を保存して「一覧を更新」を押すと仲間の棋譜が表示されます。</div>
-      </div>
-    </div>
-    <div style="background:#0f172a;border:1px solid #334155;border-radius:10px;padding:12px;">
-      <div id="dojoViewerTitle" style="font-size:0.9rem;font-weight:bold;color:#fbbf24;margin-bottom:6px;">盤面ビューア（左の一覧から対局を選択）</div>
-      <div id="dojoGoteHand" style="font-size:0.8rem;color:#cbd5e1;margin-bottom:6px;min-height:1.2em;">△後手 持駒: なし</div>
-      <div id="dojoBoardGrid" style="display:grid;grid-template-columns:repeat(9,1fr);aspect-ratio:1/1;max-width:340px;margin:0 auto;background:#eab308;border:2px solid #78350f;"></div>
-      <div id="dojoSenteHand" style="font-size:0.8rem;color:#cbd5e1;margin-top:6px;min-height:1.2em;">▲先手 持駒: なし</div>
-      <div style="display:flex;align-items:center;justify-content:center;gap:6px;margin-top:10px;flex-wrap:wrap;">
-        <button type="button" id="dojoStepFirst" style="padding:6px 10px;border:none;border-radius:6px;background:#334155;color:#fff;cursor:pointer;">|&lt;</button>
-        <button type="button" id="dojoStepPrev" style="padding:6px 12px;border:none;border-radius:6px;background:#334155;color:#fff;cursor:pointer;">◀ 戻る</button>
-        <span id="dojoStepLabel" style="font-size:0.85rem;min-width:84px;text-align:center;">0 / 0 手</span>
-        <button type="button" id="dojoStepNext" style="padding:6px 12px;border:none;border-radius:6px;background:#334155;color:#fff;cursor:pointer;">進む ▶</button>
-        <button type="button" id="dojoStepLast" style="padding:6px 10px;border:none;border-radius:6px;background:#334155;color:#fff;cursor:pointer;">&gt;|</button>
-        <button type="button" id="dojoCopyLoadedKif" style="padding:6px 10px;border:1px solid #475569;border-radius:6px;background:#1e293b;color:#e2e8f0;font-size:0.8rem;cursor:pointer;">KIFコピー</button>
-      </div>
-    </div>
-  </div>
-</section>
-<script src="./dojo.js?v=19">
-window.getLastDropQuickOptions = function() {
-  try {
-    if (typeof historyStack === "undefined" || !historyStack.length) return null;
-    const prevSnap = historyStack[historyStack.length - 1];
-    if (!prevSnap || !prevSnap.gameState) return null;
-    const prevTurn = prevSnap.gameState.turn;
-    const prevHands = Array.from(new Set(prevSnap.gameState.hands[prevTurn] || []));
-    if (prevHands.length < 2) return null;
-    const raw = typeof kifuLines !== "undefined" ? kifuLines[kifuLines.length - 1] : "";
-    const m = String(raw || "").match(/^\s*\d+[\s.．:：]+([▲△☗☖])([１-９1-9][一二三四五六七八九1-9])([^\s(（]+)打/);
-    if (!m) return null;
-    const kanjiMap = { pawn: "歩", lance: "香", knight: "桂", silver: "銀", gold: "金", bishop: "角", rook: "飛" };
-    const revMap = { "歩": "pawn", "香": "lance", "桂": "knight", "銀": "silver", "金": "gold", "角": "bishop", "飛": "rook" };
-    const curPiece = revMap[m[3]];
-    if (!curPiece) return null;
-    const zenkaku = { "１": 1, "２": 2, "３": 3, "４": 4, "５": 5, "６": 6, "７": 7, "８": 8, "９": 9 };
-    const kanNum = { "一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9 };
-    const col = zenkaku[m[2][0]] || parseInt(m[2][0], 10);
-    const row = kanNum[m[2][1]] || parseInt(m[2][1], 10);
-    const alts = prevHands.filter(p => p !== curPiece && kanjiMap[p]).map(p => ({
-      piece: p,
-      label: m[1] + m[2] + kanjiMap[p] + "打 に修正"
-    }));
-    return alts.length ? { to: [col, row], alts } : null;
-  } catch (e) { return null; }
+  navigator.serviceWorker.getRegistrations().then(regs => regs.forEach(r => r.unregister()));
+  if (window.caches) caches.keys().then(ks => ks.forEach(k => caches.delete(k)));
 };
 window.replaceLastDropPiece = function(newPiece) {
   try {
