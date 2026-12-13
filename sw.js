@@ -1,4 +1,4 @@
-// cache-bust-1797165123
+// cache-bust-1797165882
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (e) => {
   e.waitUntil(
