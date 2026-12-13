@@ -584,9 +584,9 @@
         if (!clsRes.ok) throw new Error("classes.json HTTP " + clsRes.status);
         classes = await clsRes.json();
 
-        statusBar.textContent = "2/2: AIモデル（shogi_model.onnx?v=1797130553）を読み込み中...";
-        const modelRes = await fetch("./shogi_model.onnx?v=1797130553");
-        if (!modelRes.ok) throw new Error("shogi_model.onnx?v=1797130553 HTTP " + modelRes.status);
+        statusBar.textContent = "2/2: AIモデル（shogi_model.onnx?v=1797164984）を読み込み中...";
+        const modelRes = await fetch("./shogi_model.onnx?v=1797164984");
+        if (!modelRes.ok) throw new Error("shogi_model.onnx?v=1797164984 HTTP " + modelRes.status);
         const modelBuf = await modelRes.arrayBuffer();
 
         try {
@@ -2276,7 +2276,7 @@ async function recordMoveFromWarped(warpedRgba, requireStrictEvidence = false, i
       calibStepCount = 0; maxCalibMotion = 0; maxCalibTop1Excess = 0;
       let maxCalibTop8Excess = 0;
       let baseSkinCount = 0;
-      let baseSleeveThresh = 12.0;
+      let baseSleeveThresh = Math.max(5.0, 12.0);
       let idleStillCount = 0;
       let lastVerifiedSnapshot = -999;
       stableCount = 0; occlusionHoldCount = 0;
@@ -2316,7 +2316,7 @@ async function recordMoveFromWarped(warpedRgba, requireStrictEvidence = false, i
           if (calibStepCount >= CALIB_STEPS) {
             baseMotionThresh = Math.min(8.5, Math.max(3.5, maxCalibMotion * 2.0 + 1.8));
             baseCellTrigger = Math.min(12.0, Math.max(4.5, maxCalibTop1Excess * 2.0 + 2.2));
-            baseSleeveThresh = Math.min(26.0, Math.max(12.0, maxCalibTop8Excess * 2.6 + 6.0));
+            baseSleeveThresh = Math.max(5.0, Math.min(26.0, Math.max(12.0, maxCalibTop8Excess * 2.6 + 6.0)));
             settledGray = new Float32Array(curGray);
             prevWarpedRgba = warpPerspectiveTo900();
             motionState = "IDLE";
