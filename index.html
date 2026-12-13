@@ -588,9 +588,9 @@
         if (!clsRes.ok) throw new Error("classes.json HTTP " + clsRes.status);
         classes = await clsRes.json();
 
-        statusBar.textContent = "2/2: AIモデル（shogi_model.onnx?v=1797128511）を読み込み中...";
-        const modelRes = await fetch("./shogi_model.onnx?v=1797128511", { cache: "no-store" });
-        if (!modelRes.ok) throw new Error("shogi_model.onnx?v=1797128511 HTTP " + modelRes.status);
+        statusBar.textContent = "2/2: AIモデル（shogi_model.onnx?v=1797128871）を読み込み中...";
+        const modelRes = await fetch("./shogi_model.onnx?v=1797128871", { cache: "no-store" });
+        if (!modelRes.ok) throw new Error("shogi_model.onnx?v=1797128871 HTTP " + modelRes.status);
         const modelBuf = await modelRes.arrayBuffer();
 
         try {
@@ -1303,65 +1303,13 @@ async function predictBoardProbs(warpedRgba) {
       cellIdx++;
     }
   }
-  const prevRgbaForDiff = cachedTensorRgba;
-  const prevGridForDiff = cachedGridProbs;
   cachedTensorRgba = new Uint8ClampedArray(warpedRgba);
-  const CELL_FLOATS = 3 * 128 * 128;
-  let grid;
-  if (prevRgbaForDiff && prevGridForDiff && prevRgbaForDiff.length === warpedRgba.length) {
-    const side = Math.round(Math.sqrt(warpedRgba.length / 4));
-    const cellPx = Math.floor(side / 9);
-    const pad = Math.floor(cellPx * 0.15);
-    const diffs = [];
-    for (let idx = 0; idx < 81; idx++) {
-      const r = Math.floor(idx / 9);
-      const c = idx % 9;
-      const x0 = c * cellPx + pad;
-      const y0 = r * cellPx + pad;
-      const x1 = (c + 1) * cellPx - pad;
-      const y1 = (r + 1) * cellPx - pad;
-      let sum = 0, cnt = 0;
-      for (let y = y0; y < y1; y += 4) {
-        const rowOff = y * side * 4;
-        for (let x = x0; x < x1; x += 4) {
-          const p = rowOff + x * 4;
-          sum += Math.abs(warpedRgba[p] - prevRgbaForDiff[p])
-               + Math.abs(warpedRgba[p + 1] - prevRgbaForDiff[p + 1])
-               + Math.abs(warpedRgba[p + 2] - prevRgbaForDiff[p + 2]);
-          cnt += 3;
-        }
-      }
-      const meanDiff = cnt > 0 ? sum / cnt : 0;
-      if (meanDiff > 2.5) diffs.push({ idx, meanDiff });
-    }
-    if (diffs.length === 0) {
-      cachedInferRgba = new Uint8ClampedArray(warpedRgba);
-      lastAiMs = performance.now() - t0;
-      return prevGridForDiff;
-    }
-    diffs.sort((a, b) => b.meanDiff - a.meanDiff);
-    const topCells = diffs.slice(0, 6);
-    const subData = new Float32Array(topCells.length * CELL_FLOATS);
-    for (let k = 0; k < topCells.length; k++) {
-      const off = topCells[k].idx * CELL_FLOATS;
-      subData.set(cachedTensorData.subarray(off, off + CELL_FLOATS), k * CELL_FLOATS);
-    }
-    const subTensor = new ort.Tensor("float32", subData, [topCells.length, 3, 128, 128]);
-    const results = await session.run({ input: subTensor });
-    const subRows = logitsToGridRows(results.output.data, numClasses, topCells.length);
-    grid = prevGridForDiff.map(row => row.slice());
-    for (let k = 0; k < topCells.length; k++) {
-      const cIdx = topCells[k].idx;
-      grid[Math.floor(cIdx / 9)][cIdx % 9] = subRows[k];
-    }
-  } else {
-    const inputTensor = new ort.Tensor("float32", cachedTensorData, [81, 3, 128, 128]);
-    const results = await session.run({ input: inputTensor });
-    const flatRows = logitsToGridRows(results.output.data, numClasses, 81);
-    grid = [];
-    for (let rIdx = 0; rIdx < 9; rIdx++) {
-      grid.push(flatRows.slice(rIdx * 9, (rIdx + 1) * 9));
-    }
+  const inputTensor = new ort.Tensor("float32", cachedTensorData, [81, 3, 128, 128]);
+  const results = await session.run({ input: inputTensor });
+  const flatRows = logitsToGridRows(results.output.data, numClasses, 81);
+  const grid = [];
+  for (let rIdx = 0; rIdx < 9; rIdx++) {
+    grid.push(flatRows.slice(rIdx * 9, (rIdx + 1) * 9));
   }
   cachedGridProbs = grid;
   cachedInferRgba = new Uint8ClampedArray(warpedRgba);
