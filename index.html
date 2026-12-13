@@ -588,13 +588,13 @@
         if (!clsRes.ok) throw new Error("classes.json HTTP " + clsRes.status);
         classes = await clsRes.json();
 
-        statusBar.textContent = "2/2: AIモデル（shogi_model.onnx?v=1797128871）を読み込み中...";
-        const modelRes = await fetch("./shogi_model.onnx?v=1797128871", { cache: "no-store" });
-        if (!modelRes.ok) throw new Error("shogi_model.onnx?v=1797128871 HTTP " + modelRes.status);
+        statusBar.textContent = "2/2: AIモデル（shogi_model.onnx?v=1797129271）を読み込み中...";
+        const modelRes = await fetch("./shogi_model.onnx?v=1797129271", { cache: "no-store" });
+        if (!modelRes.ok) throw new Error("shogi_model.onnx?v=1797129271 HTTP " + modelRes.status);
         const modelBuf = await modelRes.arrayBuffer();
 
         try {
-    session = await createOrtSessionSafely(modelBuf, { executionProviders: ["webgl", "wasm"] });
+    session = await createOrtSessionSafely(modelBuf, { executionProviders: ["wasm"] });
   } catch (_eGpu) {
     session = await createOrtSessionSafely(modelBuf, { executionProviders: ["wasm"] });
   }

@@ -9,7 +9,7 @@
 // cache-version: 1797123531
 // cache-version: 1797120363
 // cache-version: 1797037982035
-const CACHE_NAME = "shogi-ai-recorder-v1797128871";
+const CACHE_NAME = "shogi-ai-recorder-v1797129271";
 const ASSETS = [
   "./",
   "./index.html", "./dojo.js?v=1",
