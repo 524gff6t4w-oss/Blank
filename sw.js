@@ -1,3 +1,4 @@
+// cache-version: 1797120363
 // cache-version: 1797037982035
 const CACHE_NAME = "shogi-ai-recorder-v4";
 const ASSETS = [
