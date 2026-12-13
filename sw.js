@@ -1,15 +1,5 @@
-// cache-version: 1797127935
-// cache-version: 1797127794
-// cache-version: 1797127281
-// cache-version: 1797126430
-// cache-version: 1797125765
-// cache-version: 1797124581
-// cache-version: 1797124219
-// cache-version: 1797124019
-// cache-version: 1797123531
-// cache-version: 1797120363
-// cache-version: 1797037982035
-const CACHE_NAME = "shogi-ai-recorder-v1797129271";
+// cache-version: 1797036041682
+const CACHE_NAME = "shogi-ai-recorder-v1797130019";
 const ASSETS = [
   "./",
   "./index.html", "./dojo.js?v=1",
