@@ -589,7 +589,7 @@
         classes = await clsRes.json();
 
         statusBar.textContent = "2/2: AIモデル（shogi_model.onnx）を読み込み中...";
-        const modelRes = await fetch("./shogi_model.onnx");
+        const modelRes = await fetch("./shogi_model.onnx?v=1797126430", { cache: "no-store" });
         if (!modelRes.ok) throw new Error("shogi_model.onnx HTTP " + modelRes.status);
         const modelBuf = await modelRes.arrayBuffer();
 
