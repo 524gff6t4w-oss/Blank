@@ -588,9 +588,9 @@
         if (!clsRes.ok) throw new Error("classes\.json?v=1797201571 HTTP " + clsRes.status);
         classes = await clsRes.json();
 
-        statusBar.textContent = "2/2: AIモデル（shogi_model.onnx?v=1797222425）を読み込み中...";
-        const modelRes = await fetch("./shogi_model.onnx?v=1797222425");
-        if (!modelRes.ok) throw new Error("shogi_model.onnx?v=1797222425 HTTP " + modelRes.status);
+        statusBar.textContent = "2/2: AIモデル（shogi_model.onnx?v=1797225849）を読み込み中...";
+        const modelRes = await fetch("./shogi_model.onnx?v=1797225849");
+        if (!modelRes.ok) throw new Error("shogi_model.onnx?v=1797225849 HTTP " + modelRes.status);
         const modelBuf = await modelRes.arrayBuffer();
 
         try {
@@ -599,7 +599,7 @@
     session = await createOrtSessionSafely(modelBuf, { executionProviders: ["wasm"] });
   }
 
-        statusBar.textContent = "✅ AIモデル準備完了！(12/11 12:00版+高速部室AI v2425)カメラ起動後、「角を自動検出」→「自動対局スタート」を押してください。";
+        statusBar.textContent = "✅ AIモデル準備完了！(12/11 12:00版+誤認識防止 v5849)カメラ起動後、「角を自動検出」→「自動対局スタート」を押してください。";
         statusBar.style.borderLeftColor = "#4caf50";
         btnStartAuto.disabled = false;
         btnInitManual.disabled = false;

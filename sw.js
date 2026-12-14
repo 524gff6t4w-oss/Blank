@@ -1,5 +1,5 @@
-const CACHE_NAME = "shogi-fast-v1797222425";
-const ASSETS = ["./", "./index.html", "./shogi_model.onnx?v=1797222425"];
+const CACHE_NAME = "shogi-fast-v1797225849";
+const ASSETS = ["./", "./index.html", "./shogi_model.onnx?v=1797225849"];
 
 self.addEventListener("install", (e) => {
   self.skipWaiting();
