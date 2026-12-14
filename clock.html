@@ -977,6 +977,28 @@
         const qPeer = params.get('peer') || params.get('id') || params.get('room');
         if (qPeer) connectToRecorder(qPeer);
     })();
+
+    /* スペースキーで対局開始・手番交代（長押し連打・ボタン誤爆防止付き） */
+    document.addEventListener('keydown', (e) => {
+        if (e.code !== 'Space' && e.key !== ' ') return;
+        if (!clockScreen.classList.contains('active')) return;
+        const qrModal = document.getElementById('qr-modal');
+        if (qrModal && qrModal.classList.contains('active')) return;
+
+        e.preventDefault();
+        if (e.repeat) return;
+
+        if (document.activeElement && typeof document.activeElement.blur === 'function') {
+            document.activeElement.blur();
+        }
+
+        if (gameState === 'ready') {
+            handleAreaClick('bottom');
+        } else if (gameState === 'playing') {
+            switchTurn(activePlayer);
+        }
+    });
+
 </script>
 </body>
 </html>
