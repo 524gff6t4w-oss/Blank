@@ -588,9 +588,9 @@
         if (!clsRes.ok) throw new Error("classes\.json?v=1797201571 HTTP " + clsRes.status);
         classes = await clsRes.json();
 
-        statusBar.textContent = "2/2: AIモデル（shogi_model.onnx?v=1797201571）を読み込み中...";
-        const modelRes = await fetch("./shogi_model.onnx?v=1797201571");
-        if (!modelRes.ok) throw new Error("shogi_model.onnx?v=1797201571 HTTP " + modelRes.status);
+        statusBar.textContent = "2/2: AIモデル（shogi_model.onnx?v=1797220925）を読み込み中...";
+        const modelRes = await fetch("./shogi_model.onnx?v=1797220925");
+        if (!modelRes.ok) throw new Error("shogi_model.onnx?v=1797220925 HTTP " + modelRes.status);
         const modelBuf = await modelRes.arrayBuffer();
 
         try {
@@ -599,7 +599,7 @@
     session = await createOrtSessionSafely(modelBuf, { executionProviders: ["wasm"] });
   }
 
-        statusBar.textContent = "✅ AIモデル準備完了！(12/11 12:00版+部室学習AI v1571)カメラ起動後、「角を自動検出」→「自動対局スタート」を押してください。";
+        statusBar.textContent = "✅ AIモデル準備完了！(12/11 12:00版+部室AI調整済 v925)カメラ起動後、「角を自動検出」→「自動対局スタート」を押してください。";
         statusBar.style.borderLeftColor = "#4caf50";
         btnStartAuto.disabled = false;
         btnInitManual.disabled = false;
@@ -1196,8 +1196,8 @@ async function predictBoardProbs(warpedRgba) {
     for (let rIdx = 0; rIdx < 9; rIdx++) {
       for (let cIdx = 0; cIdx < 9; cIdx++) {
         const idx = rIdx * 9 + cIdx;
-        const y1 = rIdx * 100 + 14, y2 = (rIdx + 1) * 100 - 14;
-        const x1 = cIdx * 100 + 14, x2 = (cIdx + 1) * 100 - 14;
+        const y1 = rIdx * 100 + 18, y2 = (rIdx + 1) * 100 - 18;
+            const x1 = cIdx * 100 + 18, x2 = (cIdx + 1) * 100 - 18;
         let diffSum = 0, cnt = 0;
         for (let sy = y1; sy < y2; sy += 8) {
           for (let sx = x1; sx < x2; sx += 8) {
@@ -1220,11 +1220,10 @@ async function predictBoardProbs(warpedRgba) {
     ranked.sort((a, b) => b.net - a.net);
 
     const bigChanges = ranked.filter(x => x.net > 6.5);
-    if (bigChanges.length >= 30) {
+    if (bigChanges.length >= 24) {
       for (let i = 0; i < 81; i++) targetIndices.push(i);
     } else {
-      const pickCount = Math.max(6, Math.min(14, bigChanges.length));
-      for (let k = 0; k < pickCount; k++) targetIndices.push(ranked[k].idx);
+      for (let k = 0; k < 16; k++) targetIndices.push(ranked[k].idx);
     }
   }
 
@@ -1278,9 +1277,9 @@ async function predictBoardProbs(warpedRgba) {
           for (let sx = x1 + 12; sx < x2 - 12; sx += 16) {
             const pIdx = (sy * 900 + sx) * 4;
             if (
-              Math.abs(warpedRgba[pIdx] - cachedTensorRgba[pIdx]) > 12 ||
-              Math.abs(warpedRgba[pIdx + 1] - cachedTensorRgba[pIdx + 1]) > 12 ||
-              Math.abs(warpedRgba[pIdx + 2] - cachedTensorRgba[pIdx + 2]) > 12
+              Math.abs(warpedRgba[pIdx] - cachedTensorRgba[pIdx]) > 18 ||
+              Math.abs(warpedRgba[pIdx + 1] - cachedTensorRgba[pIdx + 1]) > 18 ||
+              Math.abs(warpedRgba[pIdx + 2] - cachedTensorRgba[pIdx + 2]) > 18
             ) {
               cellChanged = true;
               break;
