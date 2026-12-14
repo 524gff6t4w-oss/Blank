@@ -1,5 +1,5 @@
-const CACHE_NAME = "shogi-fast-v1797232394";
-const ASSETS = ["./", "./index.html", "./clock.html", "https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js", "https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js", "./shogi_model.onnx?v=1797225849"];
+const CACHE_NAME = "shogi-fast-v1797233948";
+const ASSETS = ["./", "./index.html", "./clock.html", "https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js", "https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js", "./shogi_model.onnx?v=1797233948"];
 
 self.addEventListener("install", (e) => {
   self.skipWaiting();
