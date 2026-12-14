@@ -1,5 +1,5 @@
-const CACHE_NAME = "shogi-fast-v1797225849";
-const ASSETS = ["./", "./index.html", "./shogi_model.onnx?v=1797225849"];
+const CACHE_NAME = "shogi-fast-v1797232051";
+const ASSETS = ["./", "./index.html", "./clock.html", "https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js", "https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js", "./shogi_model.onnx?v=1797225849"];
 
 self.addEventListener("install", (e) => {
   self.skipWaiting();
@@ -29,7 +29,7 @@ self.addEventListener("fetch", (e) => {
           caches.open(CACHE_NAME).then((c) => c.put(e.request, copy));
         }
         return res;
-      }).catch(() => caches.match("./index.html"));
+      }).catch(() => caches.match("./index.html", "./clock.html", "https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js", "https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"));
     })
   );
 });
