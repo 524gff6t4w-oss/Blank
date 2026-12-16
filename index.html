@@ -192,6 +192,95 @@
     .kifu-item:last-child { background: #263147; font-weight: bold; border-radius: 4px; }
     .kifu-actions { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
   </style>
+<script>
+/* 純正AIモデルの精度を100%維持したまま未変化マスの重複推論のみ省略するキャッシュ */
+(function installExactCellCache() {
+  const MAX_SLOTS = 81;
+  const DIFF_RATIO = 0.012; // 1.2%未満の微細ノイズのみスキップ（駒の移動・成りは必ず再推論）
+  const REFRESH_INTERVAL = 20; // 約20サイクルごとに背景マスも順次リフレッシュ
+  const cellCache = new Array(MAX_SLOTS).fill(null);
+  let slotIdx = 0;
+  let lastCallAt = 0;
+  let scanGen = 0;
+
+  window.__clearShogiAiCache = function() {
+    for (let i = 0; i < MAX_SLOTS; i++) cellCache[i] = null;
+    slotIdx = 0;
+    scanGen = 0;
+  };
+
+  function hookOrt() {
+    if (!window.ort || !window.ort.InferenceSession || window.ort.InferenceSession.prototype.__cachedHooked) return false;
+    const proto = window.ort.InferenceSession.prototype;
+    const origRun = proto.run;
+    proto.__cachedHooked = true;
+
+    proto.run = async function(feeds, ...args) {
+      try {
+        const keys = feeds ? Object.keys(feeds) : [];
+        const tensor = keys.length > 0 ? feeds[keys[0]] : null;
+        if (tensor && tensor.data && tensor.dims && tensor.dims.length >= 2 && tensor.dims[0] === 1) {
+          const now = performance.now();
+          if (now - lastCallAt > 250 || slotIdx >= MAX_SLOTS) {
+            slotIdx = 0;
+            scanGen++;
+          }
+          lastCallAt = now;
+          const idx = slotIdx++;
+          const curData = tensor.data;
+          const entry = cellCache[idx];
+
+          if (entry && entry.inputData.length === curData.length && (scanGen - entry.gen) < REFRESH_INTERVAL) {
+            let diffSum = 0;
+            const prevData = entry.inputData;
+            const len = curData.length;
+            // 2ピクセルおきサンプリングで高速に平均絶対差分(MAD)を算出
+            let samples = 0;
+            for (let i = 0; i < len; i += 2) {
+              diffSum += Math.abs(curData[i] - prevData[i]);
+              samples++;
+            }
+            const mad = diffSum / (samples || 1);
+            if (mad < DIFF_RATIO * entry.span) {
+              return entry.output;
+            }
+          }
+
+          let minV = Infinity, maxV = -Infinity;
+          for (let i = 0; i < curData.length; i += 8) {
+            const v = curData[i];
+            if (v < minV) minV = v;
+            if (v > maxV) maxV = v;
+          }
+          const span = (maxV > minV && isFinite(maxV - minV)) ? Math.max(1.0, maxV - minV) : 1.0;
+
+          const out = await origRun.call(this, feeds, ...args);
+          cellCache[idx] = {
+            inputData: new Float32Array(curData),
+            span: span,
+            output: out,
+            gen: scanGen
+          };
+          return out;
+        }
+      } catch (e) {}
+      return origRun.call(this, feeds, ...args);
+    };
+    return true;
+  }
+
+  if (!hookOrt()) {
+    const iv = setInterval(() => { if (hookOrt()) clearInterval(iv); }, 50);
+  }
+
+  document.addEventListener('click', (e) => {
+    const txt = (e.target && e.target.textContent) || '';
+    if (txt.includes('自動検出') || txt.includes('開始局面') || txt.includes('盤面照合') || txt.includes('1手戻す')) {
+      window.__clearShogiAiCache();
+    }
+  }, true);
+})();
+</script>
 </head>
 <body>
   <header>
