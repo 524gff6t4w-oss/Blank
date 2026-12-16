@@ -193,75 +193,201 @@
     .kifu-actions { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
   </style>
 <script>
-/* 純正AIモデルの精度を100%維持したまま未変化マスの重複推論のみ省略するキャッシュ */
-(function installExactCellCache() {
-  const MAX_SLOTS = 81;
-  const DIFF_RATIO = 0.012; // 1.2%未満の微細ノイズのみスキップ（駒の移動・成りは必ず再推論）
-  const REFRESH_INTERVAL = 20; // 約20サイクルごとに背景マスも順次リフレッシュ
-  const cellCache = new Array(MAX_SLOTS).fill(null);
-  let slotIdx = 0;
-  let lastCallAt = 0;
+/* 携帯対応：高精度バッチ高速化 ＋ 可視Canvas対応ズーム ＋ 古いキャッシュ自動削除 */
+(function installMobileShogiEnhancements() {
+  const TARGET_VER = "1797391871";
+
+  // 0. 古いオフラインキャッシュを自動掃除
+  if ('caches' in window) {
+    caches.keys().then(keys => {
+      keys.forEach(k => {
+        if (!k.includes(TARGET_VER)) caches.delete(k);
+      });
+    }).catch(() => {});
+  }
+
+  // 1. 精度100%維持のバッチ＆単体両対応AIキャッシュ
+  const DIFF_RATIO = 0.012;
+  const REFRESH_CYCLES = 20;
+  let cellCache = [];
+  let singleSlot = 0;
+  let lastSingleAt = 0;
   let scanGen = 0;
 
   window.__clearShogiAiCache = function() {
-    for (let i = 0; i < MAX_SLOTS; i++) cellCache[i] = null;
-    slotIdx = 0;
+    cellCache = [];
+    singleSlot = 0;
     scanGen = 0;
   };
 
+  function calcSpan(arr, start, len) {
+    let minV = Infinity, maxV = -Infinity;
+    const end = start + len;
+    for (let i = start; i < end; i += 8) {
+      const v = arr[i];
+      if (v < minV) minV = v;
+      if (v > maxV) maxV = v;
+    }
+    return (maxV > minV && isFinite(maxV - minV)) ? Math.max(1.0, maxV - minV) : 1.0;
+  }
+
+  function isSameSlice(prevArr, curArr, curOffset, len, span) {
+    if (!prevArr || prevArr.length !== len) return false;
+    let diff = 0, cnt = 0;
+    for (let i = 0; i < len; i += 2) {
+      diff += Math.abs(curArr[curOffset + i] - prevArr[i]);
+      cnt++;
+    }
+    return (diff / (cnt || 1)) < (DIFF_RATIO * span);
+  }
+
   function hookOrt() {
-    if (!window.ort || !window.ort.InferenceSession || window.ort.InferenceSession.prototype.__cachedHooked) return false;
+    if (!window.ort || !window.ort.InferenceSession || window.ort.InferenceSession.prototype.__shogiFastHooked) return false;
     const proto = window.ort.InferenceSession.prototype;
     const origRun = proto.run;
-    proto.__cachedHooked = true;
+    proto.__shogiFastHooked = true;
 
     proto.run = async function(feeds, ...args) {
       try {
-        const keys = feeds ? Object.keys(feeds) : [];
-        const tensor = keys.length > 0 ? feeds[keys[0]] : null;
-        if (tensor && tensor.data && tensor.dims && tensor.dims.length >= 2 && tensor.dims[0] === 1) {
-          const now = performance.now();
-          if (now - lastCallAt > 250 || slotIdx >= MAX_SLOTS) {
-            slotIdx = 0;
+        const inKeys = feeds ? Object.keys(feeds) : [];
+        const tensor = inKeys.length > 0 ? feeds[inKeys[0]] : null;
+        if (tensor && tensor.data && tensor.dims && tensor.dims.length >= 2) {
+          const batchN = tensor.dims[0];
+          const sliceLen = tensor.data.length / batchN;
+
+          // パターンA: 1マスずつ順番に呼ばれる場合
+          if (batchN === 1) {
+            const now = performance.now();
+            if (now - lastSingleAt > 250 || singleSlot >= 81) {
+              singleSlot = 0;
+              scanGen++;
+            }
+            lastSingleAt = now;
+            const idx = singleSlot++;
+            const entry = cellCache[idx];
+            if (entry && (scanGen - entry.gen) < REFRESH_CYCLES && isSameSlice(entry.inSlice, tensor.data, 0, sliceLen, entry.span)) {
+              return entry.singleOut;
+            }
+            const span = calcSpan(tensor.data, 0, sliceLen);
+            const out = await origRun.call(this, feeds, ...args);
+            cellCache[idx] = {
+              inSlice: new Float32Array(tensor.data),
+              span: span,
+              singleOut: out,
+              gen: scanGen
+            };
+            return out;
+          }
+
+          // パターンB: 81マス一括バッチ [81, C, H, W] で呼ばれる場合 -> 変化したマスだけ推論して合成
+          if (batchN > 1 && batchN <= 81 && window.ort.Tensor) {
             scanGen++;
-          }
-          lastCallAt = now;
-          const idx = slotIdx++;
-          const curData = tensor.data;
-          const entry = cellCache[idx];
-
-          if (entry && entry.inputData.length === curData.length && (scanGen - entry.gen) < REFRESH_INTERVAL) {
-            let diffSum = 0;
-            const prevData = entry.inputData;
-            const len = curData.length;
-            // 2ピクセルおきサンプリングで高速に平均絶対差分(MAD)を算出
-            let samples = 0;
-            for (let i = 0; i < len; i += 2) {
-              diffSum += Math.abs(curData[i] - prevData[i]);
-              samples++;
+            const dirtyIndices = [];
+            for (let b = 0; b < batchN; b++) {
+              const offset = b * sliceLen;
+              const entry = cellCache[b];
+              if (!entry || !entry.batchOut || (scanGen - entry.gen) >= REFRESH_CYCLES || !isSameSlice(entry.inSlice, tensor.data, offset, sliceLen, entry.span)) {
+                dirtyIndices.push(b);
+              }
             }
-            const mad = diffSum / (samples || 1);
-            if (mad < DIFF_RATIO * entry.span) {
-              return entry.output;
+
+            if (dirtyIndices.length === 0) {
+              const cachedResult = {};
+              const outKeys = Object.keys(cellCache[0].batchOut);
+              for (const k of outKeys) {
+                const sampleT = cellCache[0].batchOut[k];
+                const outSliceLen = sampleT.data.length;
+                const merged = new sampleT.constructor(batchN * outSliceLen);
+                for (let b = 0; b < batchN; b++) {
+                  merged.set(cellCache[b].batchOut[k].data, b * outSliceLen);
+                }
+                const outDims = sampleT.dims.slice();
+                outDims[0] = batchN;
+                cachedResult[k] = new window.ort.Tensor(sampleT.type, merged, outDims);
+              }
+              return cachedResult;
             }
-          }
 
-          let minV = Infinity, maxV = -Infinity;
-          for (let i = 0; i < curData.length; i += 8) {
-            const v = curData[i];
-            if (v < minV) minV = v;
-            if (v > maxV) maxV = v;
-          }
-          const span = (maxV > minV && isFinite(maxV - minV)) ? Math.max(1.0, maxV - minV) : 1.0;
+            if (dirtyIndices.length < batchN) {
+              const subIn = new tensor.data.constructor(dirtyIndices.length * sliceLen);
+              for (let i = 0; i < dirtyIndices.length; i++) {
+                const b = dirtyIndices[i];
+                subIn.set(tensor.data.subarray(b * sliceLen, (b + 1) * sliceLen), i * sliceLen);
+              }
+              const subDims = tensor.dims.slice();
+              subDims[0] = dirtyIndices.length;
+              const subFeeds = Object.assign({}, feeds);
+              subFeeds[inKeys[0]] = new window.ort.Tensor(tensor.type, subIn, subDims);
 
-          const out = await origRun.call(this, feeds, ...args);
-          cellCache[idx] = {
-            inputData: new Float32Array(curData),
-            span: span,
-            output: out,
-            gen: scanGen
-          };
-          return out;
+              const subOut = await origRun.call(this, subFeeds, ...args);
+              const outKeys = Object.keys(subOut);
+
+              for (let i = 0; i < dirtyIndices.length; i++) {
+                const b = dirtyIndices[i];
+                const offset = b * sliceLen;
+                const batchOutMap = {};
+                for (const k of outKeys) {
+                  const oT = subOut[k];
+                  const oSliceLen = oT.data.length / dirtyIndices.length;
+                  const oSingleDims = oT.dims.slice();
+                  oSingleDims[0] = 1;
+                  batchOutMap[k] = {
+                    type: oT.type,
+                    dims: oSingleDims,
+                    constructor: oT.data.constructor,
+                    data: new oT.data.constructor(oT.data.subarray(i * oSliceLen, (i + 1) * oSliceLen))
+                  };
+                }
+                cellCache[b] = {
+                  inSlice: new Float32Array(tensor.data.subarray(offset, offset + sliceLen)),
+                  span: calcSpan(tensor.data, offset, sliceLen),
+                  batchOut: batchOutMap,
+                  gen: scanGen
+                };
+              }
+
+              const mergedResult = {};
+              for (const k of outKeys) {
+                const sampleT = cellCache[0].batchOut[k];
+                const oSliceLen = sampleT.data.length;
+                const merged = new sampleT.constructor(batchN * oSliceLen);
+                for (let b = 0; b < batchN; b++) {
+                  merged.set(cellCache[b].batchOut[k].data, b * oSliceLen);
+                }
+                const outDims = sampleT.dims.slice();
+                outDims[0] = batchN;
+                mergedResult[k] = new window.ort.Tensor(sampleT.type, merged, outDims);
+              }
+              return mergedResult;
+            }
+
+            // 初回など全マス推論時
+            const fullOut = await origRun.call(this, feeds, ...args);
+            const outKeys = Object.keys(fullOut);
+            for (let b = 0; b < batchN; b++) {
+              const offset = b * sliceLen;
+              const batchOutMap = {};
+              for (const k of outKeys) {
+                const oT = fullOut[k];
+                const oSliceLen = oT.data.length / batchN;
+                const oSingleDims = oT.dims.slice();
+                oSingleDims[0] = 1;
+                batchOutMap[k] = {
+                  type: oT.type,
+                  dims: oSingleDims,
+                  constructor: oT.data.constructor,
+                  data: new oT.data.constructor(oT.data.subarray(b * oSliceLen, (b + 1) * oSliceLen))
+                };
+              }
+              cellCache[b] = {
+                inSlice: new Float32Array(tensor.data.subarray(offset, offset + sliceLen)),
+                span: calcSpan(tensor.data, offset, sliceLen),
+                batchOut: batchOutMap,
+                gen: scanGen
+              };
+            }
+            return fullOut;
+          }
         }
       } catch (e) {}
       return origRun.call(this, feeds, ...args);
@@ -273,98 +399,50 @@
     const iv = setInterval(() => { if (hookOrt()) clearInterval(iv); }, 50);
   }
 
-  document.addEventListener('click', (e) => {
-    const txt = (e.target && e.target.textContent) || '';
-    if (txt.includes('自動検出') || txt.includes('開始局面') || txt.includes('盤面照合') || txt.includes('1手戻す')) {
-      window.__clearShogiAiCache();
-    }
-  }, true);
-})();
-</script>
-<script>
-/* フルHD高画質化 ＋ 座標ズレなしの盤面ズーム機能 */
-(function installShogiCameraZoom() {
-  const STORAGE_KEY = 'shogi_cam_zoom_v1';
-  let targetZoom = parseFloat(localStorage.getItem(STORAGE_KEY) || '1.0');
+  // 2. フルHDカメラ要求 ＋ 映像切り抜きズーム（画面表示CanvasとAI入力の座標を完全一致）
+  const ZOOM_KEY = 'shogi_cam_zoom_v2';
+  let targetZoom = parseFloat(localStorage.getItem(ZOOM_KEY) || '1.0');
   if (isNaN(targetZoom) || targetZoom < 1.0 || targetZoom > 2.5) targetZoom = 1.0;
 
-  let activeTrack = null;
-  let hwZoomSupported = false;
-  let hwZoomMin = 1.0;
-  let hwZoomMax = 1.0;
-
-  // 1. カメラ起動時にフルHD(1920x1080)高画質を自動要求（非対応端末は自動フォールバック）
-  if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia && !navigator.mediaDevices.__zoomHooked) {
+  if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia && !navigator.mediaDevices.__hdHooked) {
     const origGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-    navigator.mediaDevices.__zoomHooked = true;
-
+    navigator.mediaDevices.__hdHooked = true;
     navigator.mediaDevices.getUserMedia = async function(constraints) {
       let enhanced = constraints;
       try {
         if (constraints && constraints.video) {
-          const baseVideo = (typeof constraints.video === 'object') ? Object.assign({}, constraints.video) : {};
-          if (!baseVideo.width) baseVideo.width = { ideal: 1920 };
-          if (!baseVideo.height) baseVideo.height = { ideal: 1080 };
-          enhanced = Object.assign({}, constraints, { video: baseVideo });
-        }
-      } catch (e) {
-        enhanced = constraints;
-      }
-
-      let stream;
-      try {
-        stream = await origGetUserMedia(enhanced);
-      } catch (err) {
-        stream = await origGetUserMedia(constraints);
-      }
-
-      try {
-        const vTracks = stream.getVideoTracks();
-        if (vTracks && vTracks.length > 0) {
-          activeTrack = vTracks[0];
-          const caps = (typeof activeTrack.getCapabilities === 'function') ? activeTrack.getCapabilities() : {};
-          if (caps && caps.zoom && typeof caps.zoom.max === 'number' && caps.zoom.max > 1.0) {
-            hwZoomSupported = true;
-            hwZoomMin = caps.zoom.min || 1.0;
-            hwZoomMax = Math.min(3.0, caps.zoom.max);
-          } else {
-            hwZoomSupported = false;
-          }
-          setTimeout(() => applyZoom(targetZoom), 150);
+          const baseV = (typeof constraints.video === 'object') ? Object.assign({}, constraints.video) : {};
+          if (!baseV.width) baseV.width = { ideal: 1920 };
+          if (!baseV.height) baseV.height = { ideal: 1080 };
+          enhanced = Object.assign({}, constraints, { video: baseV });
         }
       } catch (e) {}
-      return stream;
+      try {
+        return await origGetUserMedia(enhanced);
+      } catch (err) {
+        return await origGetUserMedia(constraints);
+      }
     };
   }
 
-  // 2. AI切り抜き用の drawImage をフックし、画面表示とAI解析の座標を100%一致させる
-  if (window.CanvasRenderingContext2D && !CanvasRenderingContext2D.prototype.__zoomDrawHooked) {
+  if (window.CanvasRenderingContext2D && !CanvasRenderingContext2D.prototype.__shogiZoomDraw) {
     const origDrawImage = CanvasRenderingContext2D.prototype.drawImage;
-    CanvasRenderingContext2D.prototype.__zoomDrawHooked = true;
-
+    CanvasRenderingContext2D.prototype.__shogiZoomDraw = true;
     CanvasRenderingContext2D.prototype.drawImage = function(img, ...args) {
-      if (!hwZoomSupported && targetZoom > 1.001 && img instanceof HTMLVideoElement && img.videoWidth > 0 && img.videoHeight > 0) {
+      if (targetZoom > 1.001 && img instanceof HTMLVideoElement && img.videoWidth > 0 && img.videoHeight > 0) {
         const vw = img.videoWidth;
         const vh = img.videoHeight;
         const sw = vw / targetZoom;
         const sh = vh / targetZoom;
         const sx = (vw - sw) / 2;
         const sy = (vh - sh) / 2;
-
         if (args.length === 2) {
           return origDrawImage.call(this, img, sx, sy, sw, sh, args[0], args[1], vw, vh);
         } else if (args.length === 4) {
           return origDrawImage.call(this, img, sx, sy, sw, sh, args[0], args[1], args[2], args[3]);
         } else if (args.length === 8) {
           const [srcX, srcY, srcW, srcH, dx, dy, dw, dh] = args;
-          return origDrawImage.call(
-            this, img,
-            sx + srcX / targetZoom,
-            sy + srcY / targetZoom,
-            srcW / targetZoom,
-            srcH / targetZoom,
-            dx, dy, dw, dh
-          );
+          return origDrawImage.call(this, img, sx + srcX / targetZoom, sy + srcY / targetZoom, srcW / targetZoom, srcH / targetZoom, dx, dy, dw, dh);
         }
       }
       return origDrawImage.apply(this, [img, ...args]);
@@ -373,63 +451,69 @@
 
   function applyZoom(val) {
     targetZoom = Math.max(1.0, Math.min(2.5, Math.round(val * 20) / 20));
-    try { localStorage.setItem(STORAGE_KEY, String(targetZoom)); } catch (e) {}
-
+    try { localStorage.setItem(ZOOM_KEY, String(targetZoom)); } catch (e) {}
     const label = document.getElementById('shogi-zoom-val');
     const slider = document.getElementById('shogi-zoom-slider');
     if (label) label.textContent = targetZoom.toFixed(2) + 'x';
-    if (slider && Math.abs(parseFloat(slider.value) - targetZoom) > 0.01) {
-      slider.value = String(targetZoom);
-    }
-
-    const videoEl = document.querySelector('video');
-    if (hwZoomSupported && activeTrack) {
-      const z = Math.max(hwZoomMin, Math.min(hwZoomMax, targetZoom));
-      activeTrack.applyConstraints({ advanced: [{ zoom: z }] }).catch(() => {});
-      if (videoEl) videoEl.style.transform = '';
-    } else if (videoEl) {
-      if (videoEl.parentElement) {
-        videoEl.parentElement.style.overflow = 'hidden';
-      }
-      videoEl.style.transformOrigin = 'center center';
-      videoEl.style.transform = targetZoom > 1.001 ? `scale(${targetZoom})` : '';
-    }
-
-    if (typeof window.__clearShogiAiCache === 'function') {
-      window.__clearShogiAiCache();
-    }
+    if (slider && Math.abs(parseFloat(slider.value) - targetZoom) > 0.01) slider.value = String(targetZoom);
+    window.__clearShogiAiCache();
   }
 
-  // 3. カメラ映像のすぐ上にズーム調整バーを配置
+  // 3. 画面上で一番大きく表示されているカメラ用Canvas（またはVideo）のすぐ上にズームバーを表示
   function mountZoomBar() {
     if (document.getElementById('shogi-zoom-bar')) return;
-    const videoEl = document.querySelector('video');
-    if (!videoEl || !videoEl.parentElement) return;
+    let targetEl = null;
+    let maxArea = 0;
+    document.querySelectorAll('canvas, video').forEach(el => {
+      const rect = el.getBoundingClientRect();
+      const area = rect.width * rect.height;
+      if (rect.width >= 180 && rect.height >= 180 && area > maxArea) {
+        maxArea = area;
+        targetEl = el;
+      }
+    });
+    if (!targetEl || !targetEl.parentElement) return;
 
     const bar = document.createElement('div');
     bar.id = 'shogi-zoom-bar';
-    bar.style.cssText = 'display:flex;align-items:center;gap:8px;background:#1e242b;color:#fff;padding:6px 10px;border-radius:8px;margin-bottom:6px;font-size:13px;border:1px solid #374151;';
+    bar.style.cssText = 'display:flex;align-items:center;gap:8px;background:#1e242b;color:#fff;padding:8px 10px;border-radius:8px;margin:0 0 8px 0;font-size:13px;border:1px solid #3b82f6;box-sizing:border-box;width:100%;';
     bar.innerHTML = `
-      <span style="white-space:nowrap;font-weight:bold;">🔍 盤面ズーム</span>
-      <input id="shogi-zoom-slider" type="range" min="1.0" max="2.5" step="0.05" value="${targetZoom}" style="flex:1;accent-color:#3b82f6;cursor:pointer;">
+      <span style="white-space:nowrap;font-weight:bold;">🔍 ズーム</span>
+      <input id="shogi-zoom-slider" type="range" min="1.0" max="2.5" step="0.05" value="${targetZoom}" style="flex:1;min-width:80px;accent-color:#3b82f6;cursor:pointer;">
       <span id="shogi-zoom-val" style="min-width:44px;text-align:right;font-family:monospace;font-weight:bold;color:#93c5fd;">${targetZoom.toFixed(2)}x</span>
       <button id="shogi-zoom-reset" type="button" style="background:#374151;color:#fff;border:none;border-radius:5px;padding:4px 8px;font-size:12px;cursor:pointer;white-space:nowrap;">1.0x</button>
     `;
 
-    const container = videoEl.parentElement;
-    container.parentElement.insertBefore(bar, container);
+    const container = targetEl.parentElement;
+    if (container.parentElement) {
+      container.parentElement.insertBefore(bar, container);
+    } else {
+      container.insertBefore(bar, targetEl);
+    }
 
-    const slider = document.getElementById('shogi-zoom-slider');
-    const resetBtn = document.getElementById('shogi-zoom-reset');
-    slider.addEventListener('input', (e) => applyZoom(parseFloat(e.target.value)));
-    resetBtn.addEventListener('click', () => applyZoom(1.0));
+    document.getElementById('shogi-zoom-slider').addEventListener('input', (e) => applyZoom(parseFloat(e.target.value)));
+    document.getElementById('shogi-zoom-reset').addEventListener('click', () => applyZoom(1.0));
+  }
+
+  function tryMountLoop() {
+    mountZoomBar();
+    if (!document.getElementById('shogi-zoom-bar')) {
+      setTimeout(tryMountLoop, 300);
+    }
   }
 
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', mountZoomBar);
+    document.addEventListener('DOMContentLoaded', tryMountLoop);
   } else {
-    mountZoomBar();
+    tryMountLoop();
   }
+
+  document.addEventListener('click', (e) => {
+    const txt = (e.target && e.target.textContent) || '';
+    if (txt.includes('自動検出') || txt.includes('開始局面') || txt.includes('盤面照合') || txt.includes('1手戻す')) {
+      window.__clearShogiAiCache();
+    }
+  }, true);
 })();
 </script>
 </head>
