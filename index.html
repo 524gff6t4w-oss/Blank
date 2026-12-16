@@ -281,6 +281,157 @@
   }, true);
 })();
 </script>
+<script>
+/* フルHD高画質化 ＋ 座標ズレなしの盤面ズーム機能 */
+(function installShogiCameraZoom() {
+  const STORAGE_KEY = 'shogi_cam_zoom_v1';
+  let targetZoom = parseFloat(localStorage.getItem(STORAGE_KEY) || '1.0');
+  if (isNaN(targetZoom) || targetZoom < 1.0 || targetZoom > 2.5) targetZoom = 1.0;
+
+  let activeTrack = null;
+  let hwZoomSupported = false;
+  let hwZoomMin = 1.0;
+  let hwZoomMax = 1.0;
+
+  // 1. カメラ起動時にフルHD(1920x1080)高画質を自動要求（非対応端末は自動フォールバック）
+  if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia && !navigator.mediaDevices.__zoomHooked) {
+    const origGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.__zoomHooked = true;
+
+    navigator.mediaDevices.getUserMedia = async function(constraints) {
+      let enhanced = constraints;
+      try {
+        if (constraints && constraints.video) {
+          const baseVideo = (typeof constraints.video === 'object') ? Object.assign({}, constraints.video) : {};
+          if (!baseVideo.width) baseVideo.width = { ideal: 1920 };
+          if (!baseVideo.height) baseVideo.height = { ideal: 1080 };
+          enhanced = Object.assign({}, constraints, { video: baseVideo });
+        }
+      } catch (e) {
+        enhanced = constraints;
+      }
+
+      let stream;
+      try {
+        stream = await origGetUserMedia(enhanced);
+      } catch (err) {
+        stream = await origGetUserMedia(constraints);
+      }
+
+      try {
+        const vTracks = stream.getVideoTracks();
+        if (vTracks && vTracks.length > 0) {
+          activeTrack = vTracks[0];
+          const caps = (typeof activeTrack.getCapabilities === 'function') ? activeTrack.getCapabilities() : {};
+          if (caps && caps.zoom && typeof caps.zoom.max === 'number' && caps.zoom.max > 1.0) {
+            hwZoomSupported = true;
+            hwZoomMin = caps.zoom.min || 1.0;
+            hwZoomMax = Math.min(3.0, caps.zoom.max);
+          } else {
+            hwZoomSupported = false;
+          }
+          setTimeout(() => applyZoom(targetZoom), 150);
+        }
+      } catch (e) {}
+      return stream;
+    };
+  }
+
+  // 2. AI切り抜き用の drawImage をフックし、画面表示とAI解析の座標を100%一致させる
+  if (window.CanvasRenderingContext2D && !CanvasRenderingContext2D.prototype.__zoomDrawHooked) {
+    const origDrawImage = CanvasRenderingContext2D.prototype.drawImage;
+    CanvasRenderingContext2D.prototype.__zoomDrawHooked = true;
+
+    CanvasRenderingContext2D.prototype.drawImage = function(img, ...args) {
+      if (!hwZoomSupported && targetZoom > 1.001 && img instanceof HTMLVideoElement && img.videoWidth > 0 && img.videoHeight > 0) {
+        const vw = img.videoWidth;
+        const vh = img.videoHeight;
+        const sw = vw / targetZoom;
+        const sh = vh / targetZoom;
+        const sx = (vw - sw) / 2;
+        const sy = (vh - sh) / 2;
+
+        if (args.length === 2) {
+          return origDrawImage.call(this, img, sx, sy, sw, sh, args[0], args[1], vw, vh);
+        } else if (args.length === 4) {
+          return origDrawImage.call(this, img, sx, sy, sw, sh, args[0], args[1], args[2], args[3]);
+        } else if (args.length === 8) {
+          const [srcX, srcY, srcW, srcH, dx, dy, dw, dh] = args;
+          return origDrawImage.call(
+            this, img,
+            sx + srcX / targetZoom,
+            sy + srcY / targetZoom,
+            srcW / targetZoom,
+            srcH / targetZoom,
+            dx, dy, dw, dh
+          );
+        }
+      }
+      return origDrawImage.apply(this, [img, ...args]);
+    };
+  }
+
+  function applyZoom(val) {
+    targetZoom = Math.max(1.0, Math.min(2.5, Math.round(val * 20) / 20));
+    try { localStorage.setItem(STORAGE_KEY, String(targetZoom)); } catch (e) {}
+
+    const label = document.getElementById('shogi-zoom-val');
+    const slider = document.getElementById('shogi-zoom-slider');
+    if (label) label.textContent = targetZoom.toFixed(2) + 'x';
+    if (slider && Math.abs(parseFloat(slider.value) - targetZoom) > 0.01) {
+      slider.value = String(targetZoom);
+    }
+
+    const videoEl = document.querySelector('video');
+    if (hwZoomSupported && activeTrack) {
+      const z = Math.max(hwZoomMin, Math.min(hwZoomMax, targetZoom));
+      activeTrack.applyConstraints({ advanced: [{ zoom: z }] }).catch(() => {});
+      if (videoEl) videoEl.style.transform = '';
+    } else if (videoEl) {
+      if (videoEl.parentElement) {
+        videoEl.parentElement.style.overflow = 'hidden';
+      }
+      videoEl.style.transformOrigin = 'center center';
+      videoEl.style.transform = targetZoom > 1.001 ? `scale(${targetZoom})` : '';
+    }
+
+    if (typeof window.__clearShogiAiCache === 'function') {
+      window.__clearShogiAiCache();
+    }
+  }
+
+  // 3. カメラ映像のすぐ上にズーム調整バーを配置
+  function mountZoomBar() {
+    if (document.getElementById('shogi-zoom-bar')) return;
+    const videoEl = document.querySelector('video');
+    if (!videoEl || !videoEl.parentElement) return;
+
+    const bar = document.createElement('div');
+    bar.id = 'shogi-zoom-bar';
+    bar.style.cssText = 'display:flex;align-items:center;gap:8px;background:#1e242b;color:#fff;padding:6px 10px;border-radius:8px;margin-bottom:6px;font-size:13px;border:1px solid #374151;';
+    bar.innerHTML = `
+      <span style="white-space:nowrap;font-weight:bold;">🔍 盤面ズーム</span>
+      <input id="shogi-zoom-slider" type="range" min="1.0" max="2.5" step="0.05" value="${targetZoom}" style="flex:1;accent-color:#3b82f6;cursor:pointer;">
+      <span id="shogi-zoom-val" style="min-width:44px;text-align:right;font-family:monospace;font-weight:bold;color:#93c5fd;">${targetZoom.toFixed(2)}x</span>
+      <button id="shogi-zoom-reset" type="button" style="background:#374151;color:#fff;border:none;border-radius:5px;padding:4px 8px;font-size:12px;cursor:pointer;white-space:nowrap;">1.0x</button>
+    `;
+
+    const container = videoEl.parentElement;
+    container.parentElement.insertBefore(bar, container);
+
+    const slider = document.getElementById('shogi-zoom-slider');
+    const resetBtn = document.getElementById('shogi-zoom-reset');
+    slider.addEventListener('input', (e) => applyZoom(parseFloat(e.target.value)));
+    resetBtn.addEventListener('click', () => applyZoom(1.0));
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', mountZoomBar);
+  } else {
+    mountZoomBar();
+  }
+})();
+</script>
 </head>
 <body>
   <header>

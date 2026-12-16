@@ -1,4 +1,4 @@
-const CACHE_NAME = "shogi-orig-fast-v1797390821";
+const CACHE_NAME = "shogi-orig-zoom-v1797391176";
 const ASSETS = ["./", "./index.html", "./clock.html", "https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js", "https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js", "./shogi_model.onnx?v=1797389540"];
 
 self.addEventListener("install", (e) => {
