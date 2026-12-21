@@ -195,8 +195,8 @@
 <script>
 /* ShogiSpeedFixV3: 精度100%維持・手ブレ/照明耐性6x6ブロック差分・スパイク遮断・実測HUD・HDズーム */
 (function installShogiSpeedFixV3() {
-  const TARGET_VER = "1797844882";
-  const SHORT_VER = "4882";
+  const TARGET_VER = "1797846059";
+  const SHORT_VER = "6059";
 
   // 0. 古いオフラインキャッシュを削除
   if ('caches' in window) {
@@ -1998,7 +1998,9 @@
       }
       gameState.moveCount += 1;
       gameState.turn = isSente ? "gote" : "sente";
-      gameState.lastTo = [tc, tr];
+      gameState.lastFrom = (moveObj.from && moveObj.from.length === 2) ? [moveObj.from[0], moveObj.from[1]] : null;
+gameState.lastTo = [tc, tr];
+window.__lastCommitAtMs = performance.now();
       const nowMs = Date.now();
       if (!gameState.startTime) gameState.startTime = nowMs;
       if (!gameState.lastMoveTime) gameState.lastMoveTime = gameState.startTime;
@@ -2132,6 +2134,8 @@
 
     async function recordMoveFromWarped(warpedRgba, requireStrictEvidence = false, ignorePixelGate = false) {
       if (!prevWarpedRgba) return false;
+const __sinceCommit = (gameState.moveCount > 0 && window.__lastCommitAtMs > 0) ? (performance.now() - window.__lastCommitAtMs) : 999999;
+if (requireStrictEvidence && !ignorePixelGate && __sinceCommit < 450) return false;
       const probsAfter = await predictBoardProbs(warpedRgba);
       const rawDiffs = computeRawCellDiffs(prevWarpedRgba, warpedRgba);
       const sortedDiffs = Array.from(rawDiffs).sort((a, b) => a - b);
@@ -2164,13 +2168,16 @@
           if (requireStrictEvidence) {
             if (anyOwnPieceVacated) continue;
             if (prevProbs && prevProbs[dstR][dstC].probs.empty < 0.45) continue;
-            if (destPa.empty > 0.40 || (!ignorePixelGate && rawDiffs[dstIdx] < 4.5)) continue;
+            if (gameState.lastTo && m.to[0] === gameState.lastTo[0] && m.to[1] === gameState.lastTo[1]) continue;
+if (__sinceCommit < 1100) continue;
+if (gameState.lastFrom && m.to[0] === gameState.lastFrom[0] && m.to[1] === gameState.lastFrom[1] && __sinceCommit < 1800) continue;
+if (destPa.empty > 0.22 || (!ignorePixelGate && rawDiffs[dstIdx] < 5.5)) continue;
             const pieceProb = destPa[m.piece] || 0;
-            if (pieceProb < 0.20 && probsAfter[dstR][dstC].bestCls !== m.piece) continue;
+            if (pieceProb < 0.42 || probsAfter[dstR][dstC].bestCls !== m.piece) continue;
           }
           const ev = evaluateCandidateBoard(nextBoard, [dstIdx], probsAfter, llStay, rawDiffs, medDiff);
-          ev.score += (destPa[m.piece] || 0) * 1.4;
-          if (requireStrictEvidence && (ev.llGain < 0.95 || ev.score < 1.35)) continue;
+          ev.score += (destPa[m.piece] || 0) * 0.4;
+          if (requireStrictEvidence && (ev.llGain < 1.65 || ev.score < 1.95)) continue;
           scored.push({ move: m, ...ev });
         } else {
           const srcR = m.from[1] - 1, srcC = 9 - m.from[0];
@@ -2199,7 +2206,10 @@
           prevProbs,
           settledGray: settledGray ? new Float32Array(settledGray) : null
         });
-        const moveJp = applyMoveToState(best.move, warpedRgba, probsAfter);
+        const __curMark = gameState.turn === "sente" ? "▲" : "△";
+const __prevK = gameState.kifu.length > 0 ? gameState.kifu[gameState.kifu.length - 1] : null;
+if (__prevK && typeof __prevK.jp === "string" && __prevK.jp.startsWith(__curMark)) return false;
+const moveJp = applyMoveToState(best.move, warpedRgba, probsAfter);
         settledGray = extractNormalizedGray180(warpedRgba);
         prevGray = new Float32Array(settledGray);
         renderGameUI();
@@ -2207,8 +2217,8 @@
         return true;
       }
 
-      if (requireStrictEvidence) {
-        const nextTurn = gameState.turn === "sente" ? "gote" : "sente";
+      if (false && requireStrictEvidence) {
+const nextTurn = gameState.turn === "sente" ? "gote" : "sente";
         const topMoves1 = legalMoves
           .filter(m => ignorePixelGate || rawDiffs[(m.to[1] - 1) * 9 + (9 - m.to[0])] >= 3.2)
           .slice(0, 28);
@@ -2295,6 +2305,8 @@
 
     async function reconcileBoardWithCamera(manualTrigger = false) {
       if (!session || isReconciling || isProcessingQueue) return;
+const __recSinceCommit = (gameState.moveCount > 0 && window.__lastCommitAtMs > 0) ? (performance.now() - window.__lastCommitAtMs) : 999999;
+if (!manualTrigger && __recSinceCommit < 450) return;
       isReconciling = true;
       lastVerifiedMoveCount = gameState.moveCount;
       try {
@@ -2329,11 +2341,20 @@
         let best1Mis = curMismatches.length;
 
         for (const m1 of moves1) {
-          const b1 = applyMoveOnTempBoard(snap1.gameState.board, m1, snap1.gameState.turn);
+          if (!manualTrigger && m1.type === "drop") {
+  const __dCell = probsNow[m1.to[1] - 1] && probsNow[m1.to[1] - 1][9 - m1.to[0]];
+  const __dEmpty = (__dCell && __dCell.probs && __dCell.probs.empty) || 0;
+  const __dPiece = (__dCell && __dCell.probs && __dCell.probs[m1.piece]) || 0;
+  const __isLT = snap1.gameState.lastTo && m1.to[0] === snap1.gameState.lastTo[0] && m1.to[1] === snap1.gameState.lastTo[1];
+  const __isRecentLF = snap1.gameState.lastFrom && m1.to[0] === snap1.gameState.lastFrom[0] && m1.to[1] === snap1.gameState.lastFrom[1] && __recSinceCommit < 1800;
+  if (__isLT || __isRecentLF || __recSinceCommit < 1100 || __dEmpty > 0.22 || __dPiece < 0.42 || !__dCell || __dCell.bestCls !== m1.piece) continue;
+}
+const b1 = applyMoveOnTempBoard(snap1.gameState.board, m1, snap1.gameState.turn);
           const mis1 = getBoardMismatches(b1, probsNow);
           if (mis1.length >= best1Mis && mis1.length > 0) continue;
           const ll1 = computeBoardLogLikelihood(b1, probsNow);
-          if (ll1 > best1LL && mis1.length <= best1Mis) {
+          const __minLL1 = (!manualTrigger && m1.type === "drop") ? Math.max(best1LL, llCur + 2.0) : best1LL;
+if (ll1 > __minLL1 && mis1.length <= best1Mis) {
             best1LL = ll1;
             best1Mis = mis1.length;
             best1 = m1;
@@ -2352,7 +2373,10 @@
             prevProbs,
             settledGray: snap1.settledGray ? new Float32Array(snap1.settledGray) : null
           });
-          const fixedJp = applyMoveToState(best1, warpedRgba, probsNow);
+          const __rMark = snap1.gameState.turn === "sente" ? "▲" : "△";
+const __rPrev = gameState.kifu.length > 0 ? gameState.kifu[gameState.kifu.length - 1] : null;
+if (__rPrev && typeof __rPrev.jp === "string" && __rPrev.jp.startsWith(__rMark)) return;
+const fixedJp = applyMoveToState(best1, warpedRgba, probsNow);
           settledGray = extractNormalizedGray180(warpedRgba);
           prevGray = new Float32Array(settledGray);
           lastVerifiedMoveCount = gameState.moveCount;
@@ -2364,7 +2388,11 @@
         // 2. 2手前まで巻き戻して2手連続ルートを再探索
         if (historyStack.length >= 2) {
           const snap2 = historyStack[historyStack.length - 2];
-          const nextTurn = snap2.gameState.turn === "sente" ? "gote" : "sente";
+          if (manualTrigger) {
+  statusBar.textContent = `⚠ 盤面に${curMismatches.length}マスの差異がありますが、1手一致ルートが見つかりませんでした。`;
+}
+return;
+const nextTurn = snap2.gameState.turn === "sente" ? "gote" : "sente";
           const allM1 = generateLegalMovesForTurn(snap2.gameState.board, snap2.gameState.hands, snap2.gameState.turn);
 
           const filteredM1 = allM1.filter(m => {
