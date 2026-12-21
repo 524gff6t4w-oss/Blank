@@ -195,8 +195,8 @@
 <script>
 /* ShogiSpeedFixV4: 6x6軽量維持・影キャンセル(ゲイン補正)・8マス分割更新(9000ms防止)・HUD・HDズーム */
 (function installShogiSpeedFixV4() {
-  const TARGET_VER = "1797854414";
-  const SHORT_VER = "4414";
+  const TARGET_VER = "1797855259";
+  const SHORT_VER = "5259";
 
   if ('caches' in window) {
     caches.keys().then(keys => {
@@ -2290,6 +2290,17 @@ if (requireStrictEvidence && !ignorePixelGate && __sinceCommit < 450) { window._
       const legalMoves = generateLegalMovesForTurn(gameState.board, gameState.hands, gameState.turn);
       const scored = [];
 window.__shogiDropDiag = "";
+let __maxDropDiff = -1;
+let __bestDropIdx = -1;
+let __bestDropEmpty = 0;
+const __setDropDiag = (diffVal, msg, idxVal, empVal) => {
+  if (diffVal > __maxDropDiff) {
+    __maxDropDiff = diffVal;
+    window.__shogiDropDiag = msg;
+    __bestDropIdx = idxVal;
+    __bestDropEmpty = empVal;
+  }
+};
 
       let anyOwnPieceVacated = false;
       for (let r = 0; r < 9; r++) {
@@ -2315,15 +2326,15 @@ window.__shogiDropDiag = "";
             if (anyOwnPieceVacated) continue;
             if (prevProbs && prevProbs[dstR][dstC].probs.empty < 0.45) continue;
             if (gameState.lastTo && m.to[0] === gameState.lastTo[0] && m.to[1] === gameState.lastTo[1]) continue;
-if (__sinceCommit < 600) { window.__shogiDropDiag = "打待機(直後)"; continue; }
-if (gameState.lastFrom && m.to[0] === gameState.lastFrom[0] && m.to[1] === gameState.lastFrom[1] && __sinceCommit < 1000) { window.__shogiDropDiag = "打待機(元マス)"; continue; }
-if (destPa.empty > 0.36 || (!ignorePixelGate && rawDiffs[dstIdx] < 3.8)) { window.__shogiDropDiag = `打弾き(空${Math.round(destPa.empty*100)}%/差${rawDiffs[dstIdx].toFixed(1)})`; continue; }
+if (__sinceCommit < 600) { __setDropDiag(rawDiffs[dstIdx] || 0, `打待機[${m.to[0]}${m.to[1]}](直後)`, dstIdx, destPa.empty); continue; }
+if (gameState.lastFrom && m.to[0] === gameState.lastFrom[0] && m.to[1] === gameState.lastFrom[1] && __sinceCommit < 1000) { __setDropDiag(rawDiffs[dstIdx] || 0, `打待機[${m.to[0]}${m.to[1]}](元マス)`, dstIdx, destPa.empty); continue; }
+if (destPa.empty > 0.36 || (!ignorePixelGate && rawDiffs[dstIdx] < 3.8)) { __setDropDiag(rawDiffs[dstIdx] || 0, `打弾き[${m.to[0]}${m.to[1]}] 空${Math.round(destPa.empty*100)}%/差${rawDiffs[dstIdx].toFixed(1)}/1位${probsAfter[dstR][dstC].bestCls}`, dstIdx, destPa.empty); continue; }
             const pieceProb = destPa[m.piece] || 0;
-            if (pieceProb < 0.25 && probsAfter[dstR][dstC].bestCls !== m.piece) { window.__shogiDropDiag = `打弾き(${m.piece}${Math.round(pieceProb*100)}%/1位${probsAfter[dstR][dstC].bestCls})`; continue; }
+            if (pieceProb < 0.25 && probsAfter[dstR][dstC].bestCls !== m.piece) { __setDropDiag(rawDiffs[dstIdx] || 0, `打駒不一致[${m.to[0]}${m.to[1]}] ${m.piece}${Math.round(pieceProb*100)}%/1位${probsAfter[dstR][dstC].bestCls}`, dstIdx, destPa.empty); continue; }
           }
           const ev = evaluateCandidateBoard(nextBoard, [dstIdx], probsAfter, llStay, rawDiffs, medDiff);
           ev.score += (destPa[m.piece] || 0) * 1.4;
-          if (requireStrictEvidence && (ev.llGain < 1.15 || ev.score < 1.50)) { window.__shogiDropDiag = `打尤度不足(g${ev.llGain.toFixed(2)}/s${ev.score.toFixed(2)})`; continue; }
+          if (requireStrictEvidence && (ev.llGain < 1.15 || ev.score < 1.50)) { __setDropDiag(rawDiffs[dstIdx] || 0, `打尤度[${m.to[0]}${m.to[1]}] g${ev.llGain.toFixed(2)}/s${ev.score.toFixed(2)}`, dstIdx, destPa.empty); continue; }
           scored.push({ move: m, ...ev });
         } else {
           const srcR = m.from[1] - 1, srcC = 9 - m.from[0];
@@ -2343,7 +2354,21 @@ if (destPa.empty > 0.36 || (!ignorePixelGate && rawDiffs[dstIdx] < 3.8)) { windo
       }
 
       scored.sort((a, b) => b.score - a.score);
-if (scored.length === 0) window.__shogiSkipReason = window.__shogiDropDiag || "候補なし(閾値/影)";
+if (scored.length === 0) {
+  let __retryTag = "";
+  if (requireStrictEvidence && !ignorePixelGate && __bestDropIdx >= 0 && __bestDropIdx < 81 && __maxDropDiff >= 6.0 && __bestDropEmpty >= 0.55) {
+    const __nowF = performance.now();
+    window.__lastForceCellAt = window.__lastForceCellAt || {};
+    if (!window.__lastForceCellAt[__bestDropIdx] || (__nowF - window.__lastForceCellAt[__bestDropIdx]) > 2500) {
+      if (typeof window.__shogiQueueForceCell === "function") {
+        window.__shogiQueueForceCell(__bestDropIdx);
+        window.__lastForceCellAt[__bestDropIdx] = __nowF;
+        __retryTag = " [再推論予約]";
+      }
+    }
+  }
+  window.__shogiSkipReason = (window.__shogiDropDiag || "候補なし(閾値/影)") + __retryTag;
+}
 
       if (scored.length > 0) {
         const best = scored[0];
