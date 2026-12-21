@@ -1,5 +1,5 @@
-const CACHE_NAME = "shogi-nodrop2-1797846059";
-const ASSETS = ["./", "./index.html", "./clock.html", "./shogi_model.onnx?v=1797846059"];
+const CACHE_NAME = "shogi-noskip-1797847689";
+const ASSETS = ["./", "./index.html", "./clock.html", "./shogi_model.onnx?v=1797847689"];
 self.addEventListener("install", (e) => {
   self.skipWaiting();
   e.waitUntil(caches.open(CACHE_NAME).then((c) => c.addAll(ASSETS).catch(() => {})));
