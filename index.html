@@ -195,8 +195,8 @@
 <script>
 /* ShogiSpeedFixV4: 6x6軽量維持・影キャンセル(ゲイン補正)・8マス分割更新(9000ms防止)・HUD・HDズーム */
 (function installShogiSpeedFixV4() {
-  const TARGET_VER = "1797852166";
-  const SHORT_VER = "2166";
+  const TARGET_VER = "1797854106";
+  const SHORT_VER = "4106";
 
   if ('caches' in window) {
     caches.keys().then(keys => {
@@ -259,6 +259,7 @@
   let abortedThisCycle = false;
   let inOverflowCooldown = false;
   let cycleForceFull = false;
+  let cycleManualForce = false;
   let pendingResyncSet = null;
   let cycleResyncTargets = null;
 
@@ -530,6 +531,8 @@
               pendingUpdates = {};
               abortedThisCycle = false;
               cycleForceFull = !hasFullCache;
+              cycleManualForce = !!window.__shogiForceManualScan;
+              if (cycleManualForce) { window.__shogiForceManualScan = false; inOverflowCooldown = false; }
               cycleResyncTargets = null;
               if (!cycleForceFull && pendingResyncSet && pendingResyncSet.size > 0) {
                 cycleResyncTargets = new Set();
@@ -557,11 +560,11 @@
             if (ev.diff) cycleDirtyList.push({ idx, score: ev.score });
 
             const isResyncTarget = cycleResyncTargets && cycleResyncTargets.has(idx);
-            const canRunNow = cycleForceFull || isResyncTarget || (!inOverflowCooldown && !abortedThisCycle && ev.diff && cycleRecomputed < MAX_SINGLE_FAST);
+            const canRunNow = cycleForceFull || isResyncTarget || (!inOverflowCooldown && !abortedThisCycle && ev.diff && cycleRecomputed < (cycleManualForce ? 14 : MAX_SINGLE_FAST));
 
             let result;
             if (canRunNow) {
-              if (!cycleForceFull && !cycleResyncTargets && cycleDirtyList.length > MEDIUM_SHADOW_MAX && entry && entry.singleOut) {
+              if (!cycleForceFull && !cycleResyncTargets && !cycleManualForce && cycleDirtyList.length > MEDIUM_SHADOW_MAX && entry && entry.singleOut) {
                 abortedThisCycle = true;
                 inOverflowCooldown = true;
                 overflowStreak = 0;
@@ -685,6 +688,9 @@
             const C = curSigs[0].C;
             const needFull = (!hasFullCache || cellCache.length !== batchN || !cellCache[0] || !cellCache[0].batchOut);
 
+            const isManualBurst = !!window.__shogiForceManualScan;
+            if (isManualBurst) window.__shogiForceManualScan = false;
+            const fastCap = isManualBurst ? 14 : MAX_BATCH_FAST;
             const dirtyItems = [];
             if (!needFull) {
               const oldSigs = cellCache.map(e => (e && e.sig) ? e.sig : null);
@@ -772,7 +778,7 @@
             }
 
             // 1〜8マス（通常1手）-> 全変化マスを即推論
-            if (!needFull && dirtyItems.length <= MAX_BATCH_FAST) {
+            if (!needFull && dirtyItems.length <= fastCap) {
               overflowStreak = 0;
               prevOverflowSigs = null;
               resyncRemaining = [];
@@ -785,13 +791,18 @@
               overflowStreak = 0;
               prevOverflowSigs = null;
               resyncRemaining = [];
-              const topIdx = dirtyItems.slice(0, MAX_BATCH_FAST).map(x => x.idx);
+              const topIdx = dirtyItems.slice(0, fastCap).map(x => x.idx);
               window.__shogiV3State = `影追従(${topIdx.length}/${dirtyItems.length})`;
               return await runSubset(topIdx, `影追従(${dirtyItems.length}→${topIdx.length})`);
             }
 
             // 29マス超（腕の遮蔽・カメラ揺れ）-> 静止確認後に8マスずつ分割同期（81マス一括9000msを封印）
             if (!needFull && dirtyItems.length > MEDIUM_SHADOW_MAX) {
+              if (isManualBurst) {
+                const topIdx = dirtyItems.slice(0, fastCap).map(x => x.idx);
+                window.__shogiV3State = `手動優先(${topIdx.length}/${dirtyItems.length})`;
+                return await runSubset(topIdx, `手動(${dirtyItems.length}→${topIdx.length})`);
+              }
               const fDelta = countFrameDelta(curSigs, prevOverflowSigs, newSpan);
               prevOverflowSigs = curSigs;
               if (resyncRemaining.length > 0 && fDelta <= 6) {
@@ -983,9 +994,12 @@
   else initUi();
 
   document.addEventListener('click', (e) => {
-    const txt = (e.target && e.target.textContent) || '';
+    const btn = (e.target && e.target.closest) ? e.target.closest('button') : null;
+    const txt = (btn ? btn.textContent : (e.target && e.target.textContent)) || '';
     if (txt.includes('自動検出') || txt.includes('開始局面') || txt.includes('盤面照合')) {
       window.__clearShogiAiCache();
+    } else if (txt.includes('手動記録') || txt.includes('手動入力')) {
+      window.__shogiForceManualScan = true;
     }
   }, true);
 })();
@@ -2269,6 +2283,7 @@ if (requireStrictEvidence && !ignorePixelGate && __sinceCommit < 450) { window._
       const llStay = computeBoardLogLikelihood(gameState.board, probsAfter);
       const legalMoves = generateLegalMovesForTurn(gameState.board, gameState.hands, gameState.turn);
       const scored = [];
+window.__shogiDropDiag = "";
 
       let anyOwnPieceVacated = false;
       for (let r = 0; r < 9; r++) {
@@ -2294,15 +2309,15 @@ if (requireStrictEvidence && !ignorePixelGate && __sinceCommit < 450) { window._
             if (anyOwnPieceVacated) continue;
             if (prevProbs && prevProbs[dstR][dstC].probs.empty < 0.45) continue;
             if (gameState.lastTo && m.to[0] === gameState.lastTo[0] && m.to[1] === gameState.lastTo[1]) continue;
-if (__sinceCommit < 1100) continue;
-if (gameState.lastFrom && m.to[0] === gameState.lastFrom[0] && m.to[1] === gameState.lastFrom[1] && __sinceCommit < 1800) continue;
-if (destPa.empty > 0.22 || (!ignorePixelGate && rawDiffs[dstIdx] < 5.5)) continue;
+if (__sinceCommit < 600) { window.__shogiDropDiag = "打待機(直後)"; continue; }
+if (gameState.lastFrom && m.to[0] === gameState.lastFrom[0] && m.to[1] === gameState.lastFrom[1] && __sinceCommit < 1000) { window.__shogiDropDiag = "打待機(元マス)"; continue; }
+if (destPa.empty > 0.36 || (!ignorePixelGate && rawDiffs[dstIdx] < 3.8)) { window.__shogiDropDiag = `打弾き(空${Math.round(destPa.empty*100)}%/差${rawDiffs[dstIdx].toFixed(1)})`; continue; }
             const pieceProb = destPa[m.piece] || 0;
-            if (pieceProb < 0.42 || probsAfter[dstR][dstC].bestCls !== m.piece) continue;
+            if (pieceProb < 0.25 && probsAfter[dstR][dstC].bestCls !== m.piece) { window.__shogiDropDiag = `打弾き(${m.piece}${Math.round(pieceProb*100)}%/1位${probsAfter[dstR][dstC].bestCls})`; continue; }
           }
           const ev = evaluateCandidateBoard(nextBoard, [dstIdx], probsAfter, llStay, rawDiffs, medDiff);
-          ev.score += (destPa[m.piece] || 0) * 0.4;
-          if (requireStrictEvidence && (ev.llGain < 1.65 || ev.score < 1.95)) continue;
+          ev.score += (destPa[m.piece] || 0) * 1.4;
+          if (requireStrictEvidence && (ev.llGain < 1.15 || ev.score < 1.50)) { window.__shogiDropDiag = `打尤度不足(g${ev.llGain.toFixed(2)}/s${ev.score.toFixed(2)})`; continue; }
           scored.push({ move: m, ...ev });
         } else {
           const srcR = m.from[1] - 1, srcC = 9 - m.from[0];
@@ -2322,7 +2337,7 @@ if (destPa.empty > 0.22 || (!ignorePixelGate && rawDiffs[dstIdx] < 5.5)) continu
       }
 
       scored.sort((a, b) => b.score - a.score);
-if (scored.length === 0) window.__shogiSkipReason = "候補なし(閾値/影)";
+if (scored.length === 0) window.__shogiSkipReason = window.__shogiDropDiag || "候補なし(閾値/影)";
 
       if (scored.length > 0) {
         const best = scored[0];
@@ -2472,14 +2487,14 @@ if (!manualTrigger && __recSinceCommit < 450) return;
   const __dEmpty = (__dCell && __dCell.probs && __dCell.probs.empty) || 0;
   const __dPiece = (__dCell && __dCell.probs && __dCell.probs[m1.piece]) || 0;
   const __isLT = snap1.gameState.lastTo && m1.to[0] === snap1.gameState.lastTo[0] && m1.to[1] === snap1.gameState.lastTo[1];
-  const __isRecentLF = snap1.gameState.lastFrom && m1.to[0] === snap1.gameState.lastFrom[0] && m1.to[1] === snap1.gameState.lastFrom[1] && __recSinceCommit < 1800;
-  if (__isLT || __isRecentLF || __recSinceCommit < 1100 || __dEmpty > 0.22 || __dPiece < 0.42 || !__dCell || __dCell.bestCls !== m1.piece) continue;
+  const __isRecentLF = snap1.gameState.lastFrom && m1.to[0] === snap1.gameState.lastFrom[0] && m1.to[1] === snap1.gameState.lastFrom[1] && __recSinceCommit < 1000;
+  if (__isLT || __isRecentLF || __recSinceCommit < 600 || __dEmpty > 0.36 || !__dCell || (__dPiece < 0.25 && __dCell.bestCls !== m1.piece)) continue;
 }
 const b1 = applyMoveOnTempBoard(snap1.gameState.board, m1, snap1.gameState.turn);
           const mis1 = getBoardMismatches(b1, probsNow);
           if (mis1.length >= best1Mis && mis1.length > 0) continue;
           const ll1 = computeBoardLogLikelihood(b1, probsNow);
-          const __minLL1 = (!manualTrigger && m1.type === "drop") ? Math.max(best1LL, llCur + 2.0) : best1LL;
+          const __minLL1 = (!manualTrigger && m1.type === "drop") ? Math.max(best1LL, llCur + 1.35) : best1LL;
 if (ll1 > __minLL1 && mis1.length <= best1Mis) {
             best1LL = ll1;
             best1Mis = mis1.length;
