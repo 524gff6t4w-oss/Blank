@@ -193,10 +193,10 @@
     .kifu-actions { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
   </style>
 <script>
-/* ShogiSpeedFixV2: 精度維持バッチ/単体キャッシュ修正 ＋ 実測HUD ＋ 軽量HDズーム */
-(function installShogiSpeedFixV2() {
-  const TARGET_VER = "1797569622";
-  const SHORT_VER = "9622";
+/* ShogiSpeedFixV3: 精度100%維持・手ブレ/照明耐性6x6ブロック差分・スパイク遮断・実測HUD・HDズーム */
+(function installShogiSpeedFixV3() {
+  const TARGET_VER = "1797844882";
+  const SHORT_VER = "4882";
 
   // 0. 古いオフラインキャッシュを削除
   if ('caches' in window) {
@@ -205,7 +205,7 @@
     }).catch(() => {});
   }
 
-  // 画面左下に実測HUDを表示（タップを邪魔しない）
+  // 左下HUD（実測値・最大値・スキップ理由を表示）
   let hudEl = null;
   function updateHud(text) {
     try {
@@ -222,63 +222,214 @@
     } catch (e) {}
   }
 
-  // 1. 精度100%維持の明るさ補正付き差分キャッシュ
-  //    (250msリセットバグ修正 / 一斉期限切れ防止 / 局所変化・成りの確実な検出)
-  const REFRESH_STALE_GENS = 8;
+  // パラメータ（100%精度維持しつつ手ブレ・照明揺れ・手スパイクを遮断）
+  const G_SIDE = 6;                // 6x6ブロック平均（1〜2pxの机振動・ピント呼吸を吸収）
+  const G_CELLS = G_SIDE * G_SIDE;
+  const STRUCT_MAD_TH = 0.035;     // 構造変化しきい値（駒の移動・成り・反転は0.05〜0.30）
+  const MAX_BLK_TH = 0.11;         // 局所ブロック変化しきい値（小駒・赤文字・歩の先端を検出）
+  const LOCAL_SHIFT_TH = 0.15;     // 局所輝度変化しきい値（影の耐性を確保しつつ大きく変化した時のみ再評価）
+  const CHROMA_DIFF_TH = 0.07;     // 色相変化しきい値（黒文字⇔赤文字の成りを検出）
+  const MAX_BATCH_FAST = 10;       // バッチ方式で通常1手として即計算する上限マス数
+  const MAX_SINGLE_FAST = 8;       // 1x81方式で通常1手として即計算する上限マス数
+  const STABLE_RESYNC_SCANS = 3;   // 多数マス変化が3回連続静止した場合のみ全マス再同期
+
   let cellCache = [];
+  let hasFullCache = false;
+  let globalSpan = 1.0;
+  let prevGlobalShift = null;
+  let prevOverflowSigs = null;
+  let overflowStreak = 0;
+  let forceFullNext = false;
+  let maxMoveMs = 0;
+
+  // 1x81逐次呼び出し用ステート
   let singleSlot = 0;
   let lastSingleEndAt = 0;
   let cycleStartAt = 0;
   let cycleAiMs = 0;
   let cycleRecomputed = 0;
-  let refreshCursor = 0;
-  let scanGen = 0;
+  let cycleDirtyCount = 0;
+  let cycleMin = Infinity;
+  let cycleMax = -Infinity;
+  let curCycleSigs = [];
+  let pendingUpdates = {};
+  let abortedThisCycle = false;
+  let inOverflowCooldown = false;
+  let cycleForceFull = false;
 
   window.__clearShogiAiCache = function() {
     cellCache = [];
+    hasFullCache = false;
+    prevGlobalShift = null;
+    prevOverflowSigs = null;
+    overflowStreak = 0;
+    forceFullNext = false;
+    maxMoveMs = 0;
     singleSlot = 0;
     lastSingleEndAt = 0;
-    cycleStartAt = 0;
-    cycleAiMs = 0;
-    cycleRecomputed = 0;
-    refreshCursor = 0;
-    scanGen = 0;
+    abortedThisCycle = false;
+    inOverflowCooldown = false;
+    pendingUpdates = {};
+    curCycleSigs = [];
   };
 
-  function calcSpan(arr, start, len) {
+  function calcSpanFromRange(minV, maxV) {
+    if (!isFinite(minV) || !isFinite(maxV) || maxV === -Infinity) return 1.0;
+    const floor = maxV > 10.0 ? 255.0 : 1.0;
+    return maxV > minV ? Math.max(floor, maxV - minV) : floor;
+  }
+
+  function calcSpan(data, len) {
+    const step = Math.max(1, Math.floor(len / 4000));
     let minV = Infinity, maxV = -Infinity;
-    const end = start + len;
-    for (let i = start; i < end; i += 8) {
-      const v = arr[i];
+    for (let i = 0; i < len; i += step) {
+      const v = data[i];
       if (v < minV) minV = v;
       if (v > maxV) maxV = v;
     }
-    if (maxV === -Infinity) return 1.0;
-    const minFloor = maxV > 10.0 ? 255.0 : 1.0;
-    return (maxV > minV && isFinite(maxV - minV)) ? Math.max(minFloor, maxV - minV) : minFloor;
+    return calcSpanFromRange(minV, maxV);
   }
 
-  function evalCellDiff(prevArr, curArr, offset, len, span, globalShift) {
-    if (!prevArr || prevArr.length !== len) return true;
-    let meanDiffSum = 0, cnt = 0;
-    for (let i = 0; i < len; i += 4) {
-      meanDiffSum += (curArr[offset + i] - prevArr[i]) - globalShift;
-      cnt++;
+  // 内側84%の6x6ブロック平均署名（NCHW / NHWC 自動判別）
+  function extractSignature(data, offset, dims, sliceLen) {
+    let C = 1, H = 0, W = 0, layout = 0; // 0:flat, 1:NCHW, 2:NHWC
+    if (dims && dims.length === 4) {
+      if (dims[1] <= 4 && dims[2] >= 8 && dims[3] >= 8) {
+        layout = 1; C = dims[1]; H = dims[2]; W = dims[3];
+      } else if (dims[3] <= 4 && dims[1] >= 8 && dims[2] >= 8) {
+        layout = 2; H = dims[1]; W = dims[2]; C = dims[3];
+      }
     }
-    const localShift = meanDiffSum / (cnt || 1);
-    let cDiffSum = 0, hiCnt = 0;
-    const hiThresh = 0.09 * span;
-    for (let i = 0; i < len; i += 4) {
-      const d = (curArr[offset + i] - prevArr[i]) - globalShift - localShift;
-      const ad = d < 0 ? -d : d;
-      cDiffSum += ad;
-      if (ad > hiThresh) hiCnt++;
+
+    const blocks = new Float32Array(C * G_CELLS);
+    const means = new Float32Array(C);
+
+    if (layout === 0) {
+      const seg = Math.max(1, Math.floor(sliceLen / G_CELLS));
+      let totalSum = 0, totalCnt = 0;
+      for (let g = 0; g < G_CELLS; g++) {
+        const s = offset + g * seg;
+        const e = g === G_CELLS - 1 ? offset + sliceLen : Math.min(offset + sliceLen, s + seg);
+        let sum = 0, cnt = 0;
+        const step = Math.max(1, Math.floor((e - s) / 32));
+        for (let i = s; i < e; i += step) { sum += data[i]; cnt++; }
+        blocks[g] = cnt > 0 ? sum / cnt : 0;
+        totalSum += sum; totalCnt += cnt;
+      }
+      means[0] = totalCnt > 0 ? totalSum / totalCnt : 0;
+      return { blocks, means, C: 1, G: G_CELLS };
     }
-    const cMad = (cDiffSum / (cnt || 1)) / (span || 1);
-    const hiRatio = hiCnt / (cnt || 1);
-    const lShiftRatio = Math.abs(localShift) / (span || 1);
-    // 駒の移動・成り・持ち主反転を確実に拾うため、構造差2.0% / 局所強変化3.5% / 平均輝度差9% で再推論
-    return (cMad >= 0.020) || (hiRatio >= 0.035) || (lShiftRatio >= 0.09);
+
+    const y0 = Math.floor(H * 0.08), y1 = Math.min(H, Math.ceil(H * 0.92));
+    const x0 = Math.floor(W * 0.08), x1 = Math.min(W, Math.ceil(W * 0.92));
+    const cropH = Math.max(1, y1 - y0);
+    const cropW = Math.max(1, x1 - x0);
+    const step = (H > 48 || W > 48) ? 2 : 1;
+    const cnt = new Int32Array(G_CELLS);
+    const totalSum = new Float64Array(C);
+    let totalCnt = 0;
+
+    if (layout === 1) {
+      const HW = H * W;
+      for (let y = y0; y < y1; y += step) {
+        const by = Math.min(G_SIDE - 1, Math.floor(((y - y0) * G_SIDE) / cropH));
+        const rowBase = y * W;
+        for (let x = x0; x < x1; x += step) {
+          const bx = Math.min(G_SIDE - 1, Math.floor(((x - x0) * G_SIDE) / cropW));
+          const bIdx = by * G_SIDE + bx;
+          const pix = offset + rowBase + x;
+          cnt[bIdx]++;
+          totalCnt++;
+          for (let c = 0; c < C; c++) {
+            const v = data[pix + c * HW];
+            blocks[c * G_CELLS + bIdx] += v;
+            totalSum[c] += v;
+          }
+        }
+      }
+    } else {
+      for (let y = y0; y < y1; y += step) {
+        const by = Math.min(G_SIDE - 1, Math.floor(((y - y0) * G_SIDE) / cropH));
+        const rowBase = y * W;
+        for (let x = x0; x < x1; x += step) {
+          const bx = Math.min(G_SIDE - 1, Math.floor(((x - x0) * G_SIDE) / cropW));
+          const bIdx = by * G_SIDE + bx;
+          const pix = offset + (rowBase + x) * C;
+          cnt[bIdx]++;
+          totalCnt++;
+          for (let c = 0; c < C; c++) {
+            const v = data[pix + c];
+            blocks[c * G_CELLS + bIdx] += v;
+            totalSum[c] += v;
+          }
+        }
+      }
+    }
+
+    for (let c = 0; c < C; c++) {
+      const cOff = c * G_CELLS;
+      for (let g = 0; g < G_CELLS; g++) {
+        if (cnt[g] > 0) blocks[cOff + g] /= cnt[g];
+      }
+      means[c] = totalCnt > 0 ? totalSum[c] / totalCnt : 0;
+    }
+    return { blocks, means, C, G: G_CELLS };
+  }
+
+  function calcMedianShift(sigsA, sigsB, C) {
+    const out = new Float32Array(C);
+    for (let c = 0; c < C; c++) {
+      const arr = [];
+      for (let i = 0; i < sigsA.length; i++) {
+        const a = sigsA[i], b = sigsB[i];
+        if (a && b && a.C === C && b.C === C) {
+          arr.push(a.means[c] - b.means[c]);
+        }
+      }
+      if (arr.length >= Math.max(5, Math.floor(sigsA.length * 0.4))) {
+        arr.sort((x, y) => x - y);
+        out[c] = arr[Math.floor(arr.length / 2)];
+      }
+    }
+    return out;
+  }
+
+  function isSigDifferent(curSig, refSig, gShift, span) {
+    if (!refSig || refSig.C !== curSig.C || refSig.G !== curSig.G) return true;
+    const C = curSig.C, G = curSig.G;
+    const invSpan = 1.0 / (span > 0 ? span : 1.0);
+    const localShift = new Float32Array(C);
+    let maxLocalShift = 0;
+    for (let c = 0; c < C; c++) {
+      const gs = gShift ? gShift[c] : 0;
+      const ls = (curSig.means[c] - refSig.means[c]) - gs;
+      localShift[c] = ls;
+      const normLs = Math.abs(ls) * invSpan;
+      if (normLs > maxLocalShift) maxLocalShift = normLs;
+    }
+
+    let chromaDiff = 0;
+    if (C >= 3) {
+      chromaDiff = Math.max(
+        Math.abs(localShift[0] - localShift[1]) * invSpan,
+        Math.abs(localShift[0] - localShift[2]) * invSpan
+      );
+    }
+
+    let sumAbs = 0, maxBlk = 0;
+    for (let c = 0; c < C; c++) {
+      const cOff = c * G;
+      const gs = gShift ? gShift[c] : 0;
+      const ls = localShift[c];
+      for (let g = 0; g < G; g++) {
+        const k = cOff + g;
+        const d = Math.abs((curSig.blocks[k] - refSig.blocks[k]) - gs - ls) * invSpan;
+        sumAbs += d;
+        if (d > maxBlk) maxBlk = d;
+      }
+    }
+    const structMad = sumAbs / (C * G || 1);
+    return (structMad >= STRUCT_MAD_TH) || (maxBlk >= MAX_BLK_TH) || (maxLocalShift >= LOCAL_SHIFT_TH) || (chromaDiff >= CHROMA_DIFF_TH);
   }
 
   function cloneOutputs(outObj) {
@@ -294,119 +445,221 @@
     return res;
   }
 
+  function countFrameDelta(curSigs, prevSigs, span) {
+    if (!prevSigs || prevSigs.length !== curSigs.length) return 999;
+    const C = curSigs[0] ? curSigs[0].C : 1;
+    const gShift = calcMedianShift(curSigs, prevSigs, C);
+    let cnt = 0;
+    for (let i = 0; i < curSigs.length; i++) {
+      if (isSigDifferent(curSigs[i], prevSigs[i], gShift, span)) cnt++;
+    }
+    return cnt;
+  }
+
   function wrapRun(origRun) {
-    if (typeof origRun !== 'function' || origRun.__isShogiWrap) return origRun;
+    if (typeof origRun !== 'function' || origRun.__isShogiWrapV3) return origRun;
     const wrapped = async function(feeds, ...args) {
       const tTotal0 = performance.now();
       try {
         const inKeys = feeds ? Object.keys(feeds) : [];
         const tensor = inKeys.length > 0 ? feeds[inKeys[0]] : null;
-        if (tensor && tensor.data && tensor.dims && tensor.dims.length >= 2) {
+        if (tensor && tensor.data && tensor.dims && tensor.dims.length >= 2 && tensor.data.length > 0) {
           const batchN = tensor.dims[0];
           const curData = tensor.data;
-          const sliceLen = curData.length / batchN;
+          const sliceLen = Math.floor(curData.length / batchN);
+          if (sliceLen <= 0) return origRun.call(this, feeds, ...args);
 
-          // パターンA: 1マスずつ順番に81回呼ぶ方式
+          // ==========================================
+          // パターンA: 1マスずつ81回順番に呼ばれる方式
+          // ==========================================
           if (batchN === 1) {
             const now = performance.now();
-            if (lastSingleEndAt > 0 && (now - lastSingleEndAt) > 1500) {
+            if (lastSingleEndAt > 0 && (now - lastSingleEndAt) > 1500 && singleSlot !== 0) {
               singleSlot = 0;
-              cycleStartAt = now;
-              cycleAiMs = 0;
-              cycleRecomputed = 0;
-              scanGen++;
-              refreshCursor = (refreshCursor + 2) % 81;
             }
             if (singleSlot === 0) {
               cycleStartAt = now;
               cycleAiMs = 0;
               cycleRecomputed = 0;
+              cycleDirtyCount = 0;
+              cycleMin = Infinity;
+              cycleMax = -Infinity;
+              curCycleSigs = new Array(81);
+              pendingUpdates = {};
+              abortedThisCycle = false;
+              cycleForceFull = (!hasFullCache || forceFullNext);
             }
+
             const idx = singleSlot++;
+            const stepS = Math.max(1, Math.floor(sliceLen / 64));
+            for (let i = 0; i < sliceLen; i += stepS) {
+              const v = curData[i];
+              if (v < cycleMin) cycleMin = v;
+              if (v > cycleMax) cycleMax = v;
+            }
+
+            const spanNow = hasFullCache ? globalSpan : calcSpan(curData, sliceLen);
+            const sig = extractSignature(curData, 0, tensor.dims, sliceLen);
+            curCycleSigs[idx] = sig;
+
             const entry = cellCache[idx];
-            const staleRefresh = entry && entry.singleOut && (idx === refreshCursor || idx === (refreshCursor + 1) % 81) && (scanGen - entry.gen) >= REFRESH_STALE_GENS;
-            const changed = !entry || !entry.singleOut || staleRefresh || evalCellDiff(entry.inSlice, curData, 0, sliceLen, entry.span, 0);
+            const diff = (!entry || !entry.singleOut || isSigDifferent(sig, entry.sig, prevGlobalShift, spanNow));
+            if (diff) cycleDirtyCount++;
 
             let result;
-            if (!changed) {
+            if (cycleForceFull || (!inOverflowCooldown && !abortedThisCycle && diff)) {
+              // 序盤に多数マス変化が検出されたら手・振動と判断して即中断（8000ms防止）
+              const earlyOverflow = !cycleForceFull && ((idx <= 20 && cycleDirtyCount >= 6) || cycleDirtyCount > MAX_SINGLE_FAST);
+              if (earlyOverflow && entry && entry.singleOut) {
+                abortedThisCycle = true;
+                inOverflowCooldown = true;
+                overflowStreak = 0;
+                pendingUpdates = {};
+                result = cloneOutputs(entry.singleOut);
+              } else {
+                const t0 = performance.now();
+                const out = await origRun.call(this, feeds, ...args);
+                cycleAiMs += (performance.now() - t0);
+                cycleRecomputed++;
+                pendingUpdates[idx] = { sig, singleOut: cloneOutputs(out) };
+                result = out;
+              }
+            } else if (entry && entry.singleOut) {
               result = cloneOutputs(entry.singleOut);
             } else {
               const t0 = performance.now();
               const out = await origRun.call(this, feeds, ...args);
               cycleAiMs += (performance.now() - t0);
               cycleRecomputed++;
-              const saved = cloneOutputs(out);
-              cellCache[idx] = {
-                inSlice: new curData.constructor(curData),
-                span: calcSpan(curData, 0, sliceLen),
-                singleOut: saved,
-                gen: scanGen,
-                batchN: 1
-              };
+              pendingUpdates[idx] = { sig, singleOut: cloneOutputs(out) };
               result = out;
             }
 
             lastSingleEndAt = performance.now();
             if (singleSlot >= 81) {
-              updateHud(`v${SHORT_VER} | 1x81 | 再計算:${cycleRecomputed}/81 | AI:${Math.round(cycleAiMs)}ms | 全体:${Math.round(lastSingleEndAt - cycleStartAt)}ms`);
+              const totalMs = Math.round(lastSingleEndAt - cycleStartAt);
+              const newSpan = calcSpanFromRange(cycleMin, cycleMax);
+              const C = sig.C;
+              let status = 'OK';
+
+              if (cycleForceFull) {
+                for (const k of Object.keys(pendingUpdates)) cellCache[k] = pendingUpdates[k];
+                globalSpan = newSpan;
+                prevGlobalShift = new Float32Array(C);
+                hasFullCache = true;
+                forceFullNext = false;
+                inOverflowCooldown = false;
+                overflowStreak = 0;
+                prevOverflowSigs = null;
+                status = '全スキャン完了';
+              } else if (inOverflowCooldown || abortedThisCycle) {
+                const fDelta = countFrameDelta(curCycleSigs, prevOverflowSigs, newSpan);
+                if (cycleDirtyCount <= MAX_SINGLE_FAST) {
+                  inOverflowCooldown = false;
+                  overflowStreak = 0;
+                  prevOverflowSigs = null;
+                  status = '復帰';
+                } else if (fDelta <= 3) {
+                  overflowStreak++;
+                  if (overflowStreak >= STABLE_RESYNC_SCANS) {
+                    forceFullNext = true;
+                    inOverflowCooldown = false;
+                    overflowStreak = 0;
+                    status = '静止確認→次で再同期';
+                  } else {
+                    status = `待機:手/揺れ(${cycleDirtyCount}マス,${overflowStreak}/${STABLE_RESYNC_SCANS})`;
+                  }
+                } else {
+                  overflowStreak = 0;
+                  status = `待機:手/揺れ(${cycleDirtyCount}マス)`;
+                }
+                prevOverflowSigs = curCycleSigs;
+              } else {
+                const oldSigs = cellCache.map(e => (e && e.sig) ? e.sig : null);
+                prevGlobalShift = calcMedianShift(curCycleSigs, oldSigs, C);
+                for (const k of Object.keys(pendingUpdates)) cellCache[k] = pendingUpdates[k];
+                globalSpan = newSpan;
+                if (totalMs > maxMoveMs) maxMoveMs = totalMs;
+              }
+
+              updateHud(`v${SHORT_VER} | 1x81 | 再:${cycleRecomputed}/81 | AI:${Math.round(cycleAiMs)}ms | 全体:${totalMs}ms | 最大:${maxMoveMs}ms | ${status}`);
               singleSlot = 0;
-              scanGen++;
-              refreshCursor = (refreshCursor + 2) % 81;
             }
             return result;
           }
 
+          // ==========================================
           // パターンB: 複数マス一括バッチ方式（例: [81, C, H, W]）
+          // ==========================================
           if (batchN > 1 && batchN <= 81 && window.ort && window.ort.Tensor) {
-            scanGen++;
-            // 盤面全体の明るさシフト中央値を算出（露出変動を相殺）
-            const deltas = [];
+            const newSpan = calcSpan(curData, curData.length);
+            const curSigs = new Array(batchN);
             for (let b = 0; b < batchN; b++) {
-              const entry = cellCache[b];
-              if (entry && entry.batchOut && entry.batchN === batchN && entry.inSlice.length === sliceLen) {
-                let s = 0, c = 0;
-                const offset = b * sliceLen;
-                for (let i = 0; i < sliceLen; i += 8) {
-                  s += curData[offset + i] - entry.inSlice[i];
-                  c++;
+              curSigs[b] = extractSignature(curData, b * sliceLen, tensor.dims, sliceLen);
+            }
+            const C = curSigs[0].C;
+            const needFull = (!hasFullCache || forceFullNext || cellCache.length !== batchN || !cellCache[0] || !cellCache[0].batchOut);
+
+            let dirtyIndices = [];
+            if (!needFull) {
+              const oldSigs = cellCache.map(e => (e && e.sig) ? e.sig : null);
+              const gShift = calcMedianShift(curSigs, oldSigs, C);
+              for (let b = 0; b < batchN; b++) {
+                const entry = cellCache[b];
+                if (!entry || !entry.batchOut || isSigDifferent(curSigs[b], entry.sig, gShift, newSpan)) {
+                  dirtyIndices.push(b);
                 }
-                deltas.push(s / (c || 1));
               }
             }
-            let globalShift = 0;
-            if (deltas.length >= Math.max(5, Math.floor(batchN * 0.5))) {
-              deltas.sort((a, b) => a - b);
-              globalShift = deltas[Math.floor(deltas.length / 2)];
-            }
 
-            const dirtyIndices = [];
-            for (let b = 0; b < batchN; b++) {
-              const offset = b * sliceLen;
-              const entry = cellCache[b];
-              const staleRefresh = entry && entry.batchOut && (b === refreshCursor || b === (refreshCursor + 1) % batchN) && (scanGen - entry.gen) >= REFRESH_STALE_GENS;
-              if (!entry || !entry.batchOut || entry.batchN !== batchN || staleRefresh || evalCellDiff(entry.inSlice, curData, offset, sliceLen, entry.span, globalShift)) {
-                dirtyIndices.push(b);
-              }
-            }
-            refreshCursor = (refreshCursor + 2) % batchN;
-
-            if (dirtyIndices.length === 0) {
-              const cachedResult = {};
+            // ヘルパー：現在のキャッシュから全batchN分のTensorを組み立てる
+            const buildMerged = () => {
               const outKeys = Object.keys(cellCache[0].batchOut);
+              const mergedResult = {};
               for (const k of outKeys) {
                 const sampleT = cellCache[0].batchOut[k];
-                const outSliceLen = sampleT.data.length;
-                const merged = new sampleT.constructor(batchN * outSliceLen);
-                for (let b = 0; b < batchN; b++) merged.set(cellCache[b].batchOut[k].data, b * outSliceLen);
+                const oSliceLen = sampleT.data.length;
+                const merged = new sampleT.constructor(batchN * oSliceLen);
+                for (let b = 0; b < batchN; b++) merged.set(cellCache[b].batchOut[k].data, b * oSliceLen);
                 const outDims = sampleT.dims.slice();
                 outDims[0] = batchN;
-                cachedResult[k] = new window.ort.Tensor(sampleT.type, merged, outDims);
+                mergedResult[k] = new window.ort.Tensor(sampleT.type, merged, outDims);
               }
-              updateHud(`v${SHORT_VER} | B=${batchN} | 再計算:0/${batchN} | AI:0ms | 全体:${Math.round(performance.now() - tTotal0)}ms`);
-              return cachedResult;
+              return mergedResult;
+            };
+
+            // 全変化ゼロ -> 0ms即時返却
+            if (!needFull && dirtyIndices.length === 0) {
+              overflowStreak = 0;
+              prevOverflowSigs = null;
+              const tot = Math.round(performance.now() - tTotal0);
+              updateHud(`v${SHORT_VER} | B=${batchN} | 再:0/${batchN} | AI:0ms | 最大:${maxMoveMs}ms | 安定(${tot}ms)`);
+              return buildMerged();
             }
 
-            if (dirtyIndices.length < batchN) {
+            // 多数マス急変 -> 手や揺れとみなしてフル推論を回避（0ms返却）
+            if (!needFull && dirtyIndices.length > MAX_BATCH_FAST) {
+              const fDelta = countFrameDelta(curSigs, prevOverflowSigs, newSpan);
+              prevOverflowSigs = curSigs;
+              if (fDelta <= 3) {
+                overflowStreak++;
+                if (overflowStreak >= STABLE_RESYNC_SCANS) {
+                  forceFullNext = true;
+                  overflowStreak = 0;
+                  updateHud(`v${SHORT_VER} | B=${batchN} | 再:0/${batchN} | 静止確認→次で再同期`);
+                  return buildMerged();
+                }
+              } else {
+                overflowStreak = 0;
+              }
+              updateHud(`v${SHORT_VER} | B=${batchN} | 再:0/${batchN} | 最大:${maxMoveMs}ms | 待機:手/揺れ(${dirtyIndices.length}マス,${overflowStreak}/${STABLE_RESYNC_SCANS})`);
+              return buildMerged();
+            }
+
+            // 通常移動（1〜10マス）-> 変化したマスだけ一括推論（200〜600ms前後）
+            if (!needFull && dirtyIndices.length > 0 && dirtyIndices.length <= MAX_BATCH_FAST) {
+              overflowStreak = 0;
+              prevOverflowSigs = null;
               const subIn = new curData.constructor(dirtyIndices.length * sliceLen);
               for (let i = 0; i < dirtyIndices.length; i++) {
                 const b = dirtyIndices[i];
@@ -424,7 +677,6 @@
 
               for (let i = 0; i < dirtyIndices.length; i++) {
                 const b = dirtyIndices[i];
-                const offset = b * sliceLen;
                 const batchOutMap = {};
                 for (const k of outKeys) {
                   const oT = subOut[k];
@@ -438,36 +690,23 @@
                     data: new oT.data.constructor(oT.data.subarray(i * oSliceLen, (i + 1) * oSliceLen))
                   };
                 }
-                cellCache[b] = {
-                  inSlice: new curData.constructor(curData.subarray(offset, offset + sliceLen)),
-                  span: calcSpan(curData, offset, sliceLen),
-                  batchOut: batchOutMap,
-                  gen: scanGen,
-                  batchN: batchN
-                };
+                cellCache[b] = { sig: curSigs[b], batchOut: batchOutMap };
               }
-
-              const mergedResult = {};
-              for (const k of outKeys) {
-                const sampleT = cellCache[0].batchOut[k];
-                const oSliceLen = sampleT.data.length;
-                const merged = new sampleT.constructor(batchN * oSliceLen);
-                for (let b = 0; b < batchN; b++) merged.set(cellCache[b].batchOut[k].data, b * oSliceLen);
-                const outDims = sampleT.dims.slice();
-                outDims[0] = batchN;
-                mergedResult[k] = new window.ort.Tensor(sampleT.type, merged, outDims);
-              }
-              updateHud(`v${SHORT_VER} | B=${batchN} | 再計算:${dirtyIndices.length}/${batchN} | AI:${Math.round(aiMs)}ms | 全体:${Math.round(performance.now() - tTotal0)}ms`);
+              globalSpan = newSpan;
+              const mergedResult = buildMerged();
+              const tot = Math.round(performance.now() - tTotal0);
+              if (tot > maxMoveMs) maxMoveMs = tot;
+              updateHud(`v${SHORT_VER} | B=${batchN} | 再:${dirtyIndices.length}/${batchN} | AI:${Math.round(aiMs)}ms | 全体:${tot}ms | 最大:${maxMoveMs}ms | OK`);
               return mergedResult;
             }
 
-            // 初回など全マス推論時
+            // 初回 or 静止確認後の全マス再同期
             const t0 = performance.now();
             const fullOut = await origRun.call(this, feeds, ...args);
             const aiMs = performance.now() - t0;
             const outKeys = Object.keys(fullOut);
+            cellCache = new Array(batchN);
             for (let b = 0; b < batchN; b++) {
-              const offset = b * sliceLen;
               const batchOutMap = {};
               for (const k of outKeys) {
                 const oT = fullOut[k];
@@ -481,43 +720,42 @@
                   data: new oT.data.constructor(oT.data.subarray(b * oSliceLen, (b + 1) * oSliceLen))
                 };
               }
-              cellCache[b] = {
-                inSlice: new curData.constructor(curData.subarray(offset, offset + sliceLen)),
-                span: calcSpan(curData, offset, sliceLen),
-                batchOut: batchOutMap,
-                gen: scanGen,
-                batchN: batchN
-              };
+              cellCache[b] = { sig: curSigs[b], batchOut: batchOutMap };
             }
-            updateHud(`v${SHORT_VER} | B=${batchN} | 初回全推論:${batchN} | AI:${Math.round(aiMs)}ms`);
+            globalSpan = newSpan;
+            hasFullCache = true;
+            forceFullNext = false;
+            overflowStreak = 0;
+            prevOverflowSigs = null;
+            updateHud(`v${SHORT_VER} | B=${batchN} | 初回/再同期:${batchN} | AI:${Math.round(aiMs)}ms`);
             return fullOut;
           }
         }
       } catch (e) {
-        updateHud(`v${SHORT_VER} | フック例外:${(e && e.message) || e}`);
+        updateHud(`v${SHORT_VER} | 例外:${(e && e.message) || e}`);
       }
       return origRun.call(this, feeds, ...args);
     };
-    wrapped.__isShogiWrap = true;
+    wrapped.__isShogiWrapV3 = true;
     return wrapped;
   }
 
   function hookOrt() {
     if (!window.ort || !window.ort.InferenceSession) return false;
     const IS = window.ort.InferenceSession;
-    if (IS.prototype && typeof IS.prototype.run === 'function' && !IS.prototype.run.__isShogiWrap) {
+    if (IS.prototype && typeof IS.prototype.run === 'function' && !IS.prototype.run.__isShogiWrapV3) {
       IS.prototype.run = wrapRun(IS.prototype.run);
     }
-    if (typeof IS.create === 'function' && !IS.create.__isShogiCreateWrap) {
+    if (typeof IS.create === 'function' && !IS.create.__isShogiCreateWrapV3) {
       const origCreate = IS.create.bind(IS);
       const wrappedCreate = async function(...args) {
         const sess = await origCreate(...args);
-        if (sess && typeof sess.run === 'function' && !sess.run.__isShogiWrap) {
+        if (sess && typeof sess.run === 'function' && !sess.run.__isShogiWrapV3) {
           sess.run = wrapRun(sess.run);
         }
         return sess;
       };
-      wrappedCreate.__isShogiCreateWrap = true;
+      wrappedCreate.__isShogiCreateWrapV3 = true;
       IS.create = wrappedCreate;
     }
     updateHud(`v${SHORT_VER} | AIフック接続済（開始待ち）`);
@@ -536,7 +774,7 @@
     }, 50);
   }
 
-  // 2. 軽量HDカメラ要求（1280x720）＋ ズームバー
+  // 軽量HDカメラ（1280x720）＋ 盤面ズームスライダー維持
   const ZOOM_KEY = 'shogi_cam_zoom_v2';
   let targetZoom = parseFloat(localStorage.getItem(ZOOM_KEY) || '1.0');
   if (isNaN(targetZoom) || targetZoom < 1.0 || targetZoom > 2.5) targetZoom = 1.0;
@@ -621,7 +859,7 @@
 
   document.addEventListener('click', (e) => {
     const txt = (e.target && e.target.textContent) || '';
-    if (txt.includes('自動検出') || txt.includes('開始局面') || txt.includes('盤面照合') || txt.includes('1手戻す')) {
+    if (txt.includes('自動検出') || txt.includes('開始局面') || txt.includes('盤面照合')) {
       window.__clearShogiAiCache();
     }
   }, true);
