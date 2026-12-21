@@ -1,5 +1,5 @@
-const CACHE_NAME = "shogi-restore-1797851556";
-const ASSETS = ["./", "./index.html", "./clock.html", "./shogi_model.onnx?v=1797851556"];
+const CACHE_NAME = "shogi-shadowv4-1797852166";
+const ASSETS = ["./", "./index.html", "./clock.html", "./shogi_model.onnx?v=1797852166"];
 self.addEventListener("install", (e) => {
   self.skipWaiting();
   e.waitUntil(caches.open(CACHE_NAME).then((c) => c.addAll(ASSETS).catch(() => {})));

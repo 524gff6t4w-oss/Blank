@@ -193,19 +193,17 @@
     .kifu-actions { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
   </style>
 <script>
-/* ShogiSpeedFixV3: 精度100%維持・手ブレ/照明耐性6x6ブロック差分・スパイク遮断・実測HUD・HDズーム */
-(function installShogiSpeedFixV3() {
-  const TARGET_VER = "1797851556";
-  const SHORT_VER = "1556";
+/* ShogiSpeedFixV4: 6x6軽量維持・影キャンセル(ゲイン補正)・8マス分割更新(9000ms防止)・HUD・HDズーム */
+(function installShogiSpeedFixV4() {
+  const TARGET_VER = "1797852166";
+  const SHORT_VER = "2166";
 
-  // 0. 古いオフラインキャッシュを削除
   if ('caches' in window) {
     caches.keys().then(keys => {
       keys.forEach(k => { if (!k.includes(TARGET_VER)) caches.delete(k); });
     }).catch(() => {});
   }
 
-  // 左下HUD（実測値・最大値・スキップ理由を表示）
   let hudEl = null;
   function updateHud(text) {
     try {
@@ -222,16 +220,19 @@
     } catch (e) {}
   }
 
-  // パラメータ（100%精度維持しつつ手ブレ・照明揺れ・手スパイクを遮断）
-  const G_SIDE = 6;                // 6x6ブロック平均（1〜2pxの机振動・ピント呼吸を吸収）
+  // 6x6の軽さを維持（8x8化しない）＋ 影キャンセル・分割上限8マスで9000msを防止
+  const G_SIDE = 6;
   const G_CELLS = G_SIDE * G_SIDE;
-  const STRUCT_MAD_TH = 0.035;     // 構造変化しきい値（駒の移動・成り・反転は0.05〜0.30）
-  const MAX_BLK_TH = 0.11;         // 局所ブロック変化しきい値（小駒・赤文字・歩の先端を検出）
-  const LOCAL_SHIFT_TH = 0.15;     // 局所輝度変化しきい値（影の耐性を確保しつつ大きく変化した時のみ再評価）
-  const CHROMA_DIFF_TH = 0.07;     // 色相変化しきい値（黒文字⇔赤文字の成りを検出）
-  const MAX_BATCH_FAST = 10;       // バッチ方式で通常1手として即計算する上限マス数
-  const MAX_SINGLE_FAST = 8;       // 1x81方式で通常1手として即計算する上限マス数
-  const STABLE_RESYNC_SCANS = 3;   // 多数マス変化が3回連続静止した場合のみ全マス再同期
+  const STRUCT_MAD_TH = 0.036;     // 構造変化しきい値（ゲイン補正後なので影ではほぼ反応しない）
+  const MAX_BLK_TH = 0.115;        // 局所ブロック変化しきい値
+  const STD_DIFF_TH = 0.045;       // コントラスト幅変化（空マス⇔駒ありを確実に検出）
+  const LOCAL_SHIFT_TH = 0.26;     // 単なる暗転(影)は無視（0.15→0.26に緩和）
+  const CHROMA_DIFF_TH = 0.065;    // 色相変化（黒字⇔赤字の成りを検出）
+  const MAX_BATCH_FAST = 8;        // 1回のAI推論上限（最大8マス＝1000ms以内を狙う）
+  const MAX_SINGLE_FAST = 8;       // 1x81方式の1サイクル上限
+  const CHUNK_RESYNC_SIZE = 8;     // 大変化の静止後も8マスずつ分割更新（81マス一括を回避）
+  const MEDIUM_SHADOW_MAX = 28;    // 9〜28マス変化は中盤の影とみなし上位8マスずつ即追従
+  const STABLE_RESYNC_SCANS = 2;   // 29マス超の大変化は2回静止確認後に分割更新開始
 
   let cellCache = [];
   let hasFullCache = false;
@@ -239,16 +240,18 @@
   let prevGlobalShift = null;
   let prevOverflowSigs = null;
   let overflowStreak = 0;
-  let forceFullNext = false;
   let maxMoveMs = 0;
 
-  // 1x81逐次呼び出し用ステート
+  // バッチ分割同期用
+  let resyncRemaining = [];
+
+  // 1x81逐次方式用
   let singleSlot = 0;
   let lastSingleEndAt = 0;
   let cycleStartAt = 0;
   let cycleAiMs = 0;
   let cycleRecomputed = 0;
-  let cycleDirtyCount = 0;
+  let cycleDirtyList = [];
   let cycleMin = Infinity;
   let cycleMax = -Infinity;
   let curCycleSigs = [];
@@ -256,6 +259,10 @@
   let abortedThisCycle = false;
   let inOverflowCooldown = false;
   let cycleForceFull = false;
+  let pendingResyncSet = null;
+  let cycleResyncTargets = null;
+
+  window.__shogiV3State = "";
 
   window.__clearShogiAiCache = function() {
     cellCache = [];
@@ -263,14 +270,18 @@
     prevGlobalShift = null;
     prevOverflowSigs = null;
     overflowStreak = 0;
-    forceFullNext = false;
     maxMoveMs = 0;
+    resyncRemaining = [];
     singleSlot = 0;
     lastSingleEndAt = 0;
     abortedThisCycle = false;
     inOverflowCooldown = false;
     pendingUpdates = {};
     curCycleSigs = [];
+    cycleDirtyList = [];
+    pendingResyncSet = null;
+    cycleResyncTargets = null;
+    window.__shogiV3State = "";
   };
 
   function calcSpanFromRange(minV, maxV) {
@@ -290,9 +301,8 @@
     return calcSpanFromRange(minV, maxV);
   }
 
-  // 内側84%の6x6ブロック平均署名（NCHW / NHWC 自動判別）
   function extractSignature(data, offset, dims, sliceLen) {
-    let C = 1, H = 0, W = 0, layout = 0; // 0:flat, 1:NCHW, 2:NHWC
+    let C = 1, H = 0, W = 0, layout = 0;
     if (dims && dims.length === 4) {
       if (dims[1] <= 4 && dims[2] >= 8 && dims[3] >= 8) {
         layout = 1; C = dims[1]; H = dims[2]; W = dims[3];
@@ -303,6 +313,7 @@
 
     const blocks = new Float32Array(C * G_CELLS);
     const means = new Float32Array(C);
+    const stds = new Float32Array(C);
 
     if (layout === 0) {
       const seg = Math.max(1, Math.floor(sliceLen / G_CELLS));
@@ -317,7 +328,13 @@
         totalSum += sum; totalCnt += cnt;
       }
       means[0] = totalCnt > 0 ? totalSum / totalCnt : 0;
-      return { blocks, means, C: 1, G: G_CELLS };
+      let vSum = 0;
+      for (let g = 0; g < G_CELLS; g++) {
+        const dv = blocks[g] - means[0];
+        vSum += dv * dv;
+      }
+      stds[0] = Math.sqrt(vSum / G_CELLS);
+      return { blocks, means, stds, C: 1, G: G_CELLS };
     }
 
     const y0 = Math.floor(H * 0.08), y1 = Math.min(H, Math.ceil(H * 0.92));
@@ -368,12 +385,17 @@
 
     for (let c = 0; c < C; c++) {
       const cOff = c * G_CELLS;
+      const m = totalCnt > 0 ? totalSum[c] / totalCnt : 0;
+      means[c] = m;
+      let vSum = 0;
       for (let g = 0; g < G_CELLS; g++) {
         if (cnt[g] > 0) blocks[cOff + g] /= cnt[g];
+        const dv = blocks[cOff + g] - m;
+        vSum += dv * dv;
       }
-      means[c] = totalCnt > 0 ? totalSum[c] / totalCnt : 0;
+      stds[c] = Math.sqrt(vSum / G_CELLS);
     }
-    return { blocks, means, C, G: G_CELLS };
+    return { blocks, means, stds, C, G: G_CELLS };
   }
 
   function calcMedianShift(sigsA, sigsB, C) {
@@ -382,9 +404,7 @@
       const arr = [];
       for (let i = 0; i < sigsA.length; i++) {
         const a = sigsA[i], b = sigsB[i];
-        if (a && b && a.C === C && b.C === C) {
-          arr.push(a.means[c] - b.means[c]);
-        }
+        if (a && b && a.C === C && b.C === C) arr.push(a.means[c] - b.means[c]);
       }
       if (arr.length >= Math.max(5, Math.floor(sigsA.length * 0.4))) {
         arr.sort((x, y) => x - y);
@@ -394,8 +414,11 @@
     return out;
   }
 
-  function isSigDifferent(curSig, refSig, gShift, span) {
-    if (!refSig || refSig.C !== curSig.C || refSig.G !== curSig.G) return true;
+  // 影(乗算的な暗転)キャンセル付き構造差分＋優先度スコア
+  function evalSigDiff(curSig, refSig, gShift, span) {
+    if (!refSig || refSig.C !== curSig.C || refSig.G !== curSig.G) {
+      return { diff: true, score: 9.9 };
+    }
     const C = curSig.C, G = curSig.G;
     const invSpan = 1.0 / (span > 0 ? span : 1.0);
     const localShift = new Float32Array(C);
@@ -404,8 +427,8 @@
       const gs = gShift ? gShift[c] : 0;
       const ls = (curSig.means[c] - refSig.means[c]) - gs;
       localShift[c] = ls;
-      const normLs = Math.abs(ls) * invSpan;
-      if (normLs > maxLocalShift) maxLocalShift = normLs;
+      const nls = Math.abs(ls) * invSpan;
+      if (nls > maxLocalShift) maxLocalShift = nls;
     }
 
     let chromaDiff = 0;
@@ -416,20 +439,41 @@
       );
     }
 
-    let sumAbs = 0, maxBlk = 0;
+    let sumAbs = 0, maxBlk = 0, maxStdDiff = 0;
     for (let c = 0; c < C; c++) {
       const cOff = c * G;
-      const gs = gShift ? gShift[c] : 0;
-      const ls = localShift[c];
+      const curM = curSig.means[c];
+      const refM = refSig.means[c];
+      const curS = curSig.stds ? curSig.stds[c] : 0;
+      const refS = refSig.stds ? refSig.stds[c] : 0;
+      const stdDiff = Math.abs(curS - refS) * invSpan;
+      if (stdDiff > maxStdDiff) maxStdDiff = stdDiff;
+
+      // 影による一様なコントラスト低下を補正（0.50〜2.00倍まで吸収）
+      let gain = 1.0;
+      if (curS >= 0.028 * span && refS >= 0.028 * span) {
+        gain = curS / refS;
+        if (gain < 0.50) gain = 0.50;
+        else if (gain > 2.00) gain = 2.00;
+      }
+      const invGain = 1.0 / gain;
       for (let g = 0; g < G; g++) {
         const k = cOff + g;
-        const d = Math.abs((curSig.blocks[k] - refSig.blocks[k]) - gs - ls) * invSpan;
+        const curC = (curSig.blocks[k] - curM) * invGain;
+        const refC = (refSig.blocks[k] - refM);
+        const d = Math.abs(curC - refC) * invSpan;
         sumAbs += d;
         if (d > maxBlk) maxBlk = d;
       }
     }
     const structMad = sumAbs / (C * G || 1);
-    return (structMad >= STRUCT_MAD_TH) || (maxBlk >= MAX_BLK_TH) || (maxLocalShift >= LOCAL_SHIFT_TH) || (chromaDiff >= CHROMA_DIFF_TH);
+    const diff = (structMad >= STRUCT_MAD_TH) || (maxBlk >= MAX_BLK_TH) || (maxStdDiff >= STD_DIFF_TH) || (chromaDiff >= CHROMA_DIFF_TH) || (maxLocalShift >= LOCAL_SHIFT_TH);
+    const score = (structMad / STRUCT_MAD_TH) * 1.4
+                + (maxBlk / MAX_BLK_TH) * 0.9
+                + (maxStdDiff / STD_DIFF_TH) * 1.1
+                + (chromaDiff / CHROMA_DIFF_TH) * 0.8
+                + (maxLocalShift / LOCAL_SHIFT_TH) * 0.25;
+    return { diff, score };
   }
 
   function cloneOutputs(outObj) {
@@ -451,13 +495,13 @@
     const gShift = calcMedianShift(curSigs, prevSigs, C);
     let cnt = 0;
     for (let i = 0; i < curSigs.length; i++) {
-      if (isSigDifferent(curSigs[i], prevSigs[i], gShift, span)) cnt++;
+      if (evalSigDiff(curSigs[i], prevSigs[i], gShift, span).diff) cnt++;
     }
     return cnt;
   }
 
   function wrapRun(origRun) {
-    if (typeof origRun !== 'function' || origRun.__isShogiWrapV3) return origRun;
+    if (typeof origRun !== 'function' || origRun.__isShogiWrapV4) return origRun;
     const wrapped = async function(feeds, ...args) {
       const tTotal0 = performance.now();
       try {
@@ -470,24 +514,30 @@
           if (sliceLen <= 0) return origRun.call(this, feeds, ...args);
 
           // ==========================================
-          // パターンA: 1マスずつ81回順番に呼ばれる方式
+          // パターンA: 1マスずつ81回呼ばれる方式
           // ==========================================
           if (batchN === 1) {
             const now = performance.now();
-            if (lastSingleEndAt > 0 && (now - lastSingleEndAt) > 1500 && singleSlot !== 0) {
-              singleSlot = 0;
-            }
+            if (lastSingleEndAt > 0 && (now - lastSingleEndAt) > 1500 && singleSlot !== 0) singleSlot = 0;
             if (singleSlot === 0) {
               cycleStartAt = now;
               cycleAiMs = 0;
               cycleRecomputed = 0;
-              cycleDirtyCount = 0;
+              cycleDirtyList = [];
               cycleMin = Infinity;
               cycleMax = -Infinity;
               curCycleSigs = new Array(81);
               pendingUpdates = {};
               abortedThisCycle = false;
-              cycleForceFull = (!hasFullCache || forceFullNext);
+              cycleForceFull = !hasFullCache;
+              cycleResyncTargets = null;
+              if (!cycleForceFull && pendingResyncSet && pendingResyncSet.size > 0) {
+                cycleResyncTargets = new Set();
+                for (const id of pendingResyncSet) {
+                  cycleResyncTargets.add(id);
+                  if (cycleResyncTargets.size >= CHUNK_RESYNC_SIZE) break;
+                }
+              }
             }
 
             const idx = singleSlot++;
@@ -503,14 +553,15 @@
             curCycleSigs[idx] = sig;
 
             const entry = cellCache[idx];
-            const diff = (!entry || !entry.singleOut || isSigDifferent(sig, entry.sig, prevGlobalShift, spanNow));
-            if (diff) cycleDirtyCount++;
+            const ev = (!entry || !entry.singleOut) ? { diff: true, score: 9.9 } : evalSigDiff(sig, entry.sig, prevGlobalShift, spanNow);
+            if (ev.diff) cycleDirtyList.push({ idx, score: ev.score });
+
+            const isResyncTarget = cycleResyncTargets && cycleResyncTargets.has(idx);
+            const canRunNow = cycleForceFull || isResyncTarget || (!inOverflowCooldown && !abortedThisCycle && ev.diff && cycleRecomputed < MAX_SINGLE_FAST);
 
             let result;
-            if (cycleForceFull || (!inOverflowCooldown && !abortedThisCycle && diff)) {
-              // 序盤に多数マス変化が検出されたら手・振動と判断して即中断（8000ms防止）
-              const earlyOverflow = !cycleForceFull && ((idx <= 20 && cycleDirtyCount >= 6) || cycleDirtyCount > MAX_SINGLE_FAST);
-              if (earlyOverflow && entry && entry.singleOut) {
+            if (canRunNow) {
+              if (!cycleForceFull && !cycleResyncTargets && cycleDirtyList.length > MEDIUM_SHADOW_MAX && entry && entry.singleOut) {
                 abortedThisCycle = true;
                 inOverflowCooldown = true;
                 overflowStreak = 0;
@@ -541,37 +592,67 @@
               const newSpan = calcSpanFromRange(cycleMin, cycleMax);
               const C = sig.C;
               let status = 'OK';
+              window.__shogiV3State = "";
 
               if (cycleForceFull) {
                 for (const k of Object.keys(pendingUpdates)) cellCache[k] = pendingUpdates[k];
                 globalSpan = newSpan;
                 prevGlobalShift = new Float32Array(C);
                 hasFullCache = true;
-                forceFullNext = false;
                 inOverflowCooldown = false;
                 overflowStreak = 0;
                 prevOverflowSigs = null;
-                status = '全スキャン完了';
-              } else if (inOverflowCooldown || abortedThisCycle) {
+                pendingResyncSet = null;
+                status = '初回全同期';
+              } else if (cycleResyncTargets) {
                 const fDelta = countFrameDelta(curCycleSigs, prevOverflowSigs, newSpan);
-                if (cycleDirtyCount <= MAX_SINGLE_FAST) {
+                if (fDelta > 6) {
+                  pendingResyncSet = null;
+                  inOverflowCooldown = true;
+                  overflowStreak = 0;
+                  status = '分割中断(再移動)';
+                  window.__shogiV3State = "V4分割中断";
+                } else {
+                  for (const k of Object.keys(pendingUpdates)) {
+                    cellCache[k] = pendingUpdates[k];
+                    if (pendingResyncSet) pendingResyncSet.delete(Number(k));
+                  }
+                  globalSpan = newSpan;
+                  if (!pendingResyncSet || pendingResyncSet.size === 0) {
+                    pendingResyncSet = null;
+                    inOverflowCooldown = false;
+                    overflowStreak = 0;
+                    prevOverflowSigs = null;
+                    status = '分割同期完了';
+                  } else {
+                    status = `分割同期(残${pendingResyncSet.size})`;
+                    window.__shogiV3State = status;
+                  }
+                }
+                prevOverflowSigs = curCycleSigs;
+              } else if (inOverflowCooldown || abortedThisCycle || cycleDirtyList.length > MEDIUM_SHADOW_MAX) {
+                const fDelta = countFrameDelta(curCycleSigs, prevOverflowSigs, newSpan);
+                if (cycleDirtyList.length <= MAX_SINGLE_FAST) {
                   inOverflowCooldown = false;
                   overflowStreak = 0;
                   prevOverflowSigs = null;
                   status = '復帰';
-                } else if (fDelta <= 3) {
+                } else if (fDelta <= 4) {
                   overflowStreak++;
                   if (overflowStreak >= STABLE_RESYNC_SCANS) {
-                    forceFullNext = true;
-                    inOverflowCooldown = false;
+                    cycleDirtyList.sort((a, b) => b.score - a.score);
+                    pendingResyncSet = new Set(cycleDirtyList.map(x => x.idx));
                     overflowStreak = 0;
-                    status = '静止確認→次で再同期';
+                    status = `分割開始(${pendingResyncSet.size}マス)`;
+                    window.__shogiV3State = "V4分割開始";
                   } else {
-                    status = `待機:手/揺れ(${cycleDirtyCount}マス,${overflowStreak}/${STABLE_RESYNC_SCANS})`;
+                    status = `待機:大変化(${cycleDirtyList.length}マス,${overflowStreak}/${STABLE_RESYNC_SCANS})`;
+                    window.__shogiV3State = `V4待機(${cycleDirtyList.length})`;
                   }
                 } else {
                   overflowStreak = 0;
-                  status = `待機:手/揺れ(${cycleDirtyCount}マス)`;
+                  status = `待機:大変化(${cycleDirtyList.length}マス)`;
+                  window.__shogiV3State = `V4待機(${cycleDirtyList.length})`;
                 }
                 prevOverflowSigs = curCycleSigs;
               } else {
@@ -579,10 +660,14 @@
                 prevGlobalShift = calcMedianShift(curCycleSigs, oldSigs, C);
                 for (const k of Object.keys(pendingUpdates)) cellCache[k] = pendingUpdates[k];
                 globalSpan = newSpan;
+                if (cycleDirtyList.length > MAX_SINGLE_FAST) {
+                  status = `影追従(${cycleRecomputed}/${cycleDirtyList.length})`;
+                  window.__shogiV3State = status;
+                }
                 if (totalMs > maxMoveMs) maxMoveMs = totalMs;
               }
 
-              updateHud(`v${SHORT_VER} | 1x81 | 再:${cycleRecomputed}/81 | AI:${Math.round(cycleAiMs)}ms | 全体:${totalMs}ms | 最大:${maxMoveMs}ms | ${status}`);
+              updateHud(`v${SHORT_VER} | 1x81 | 再:${cycleRecomputed}/81 | AI:${Math.round(cycleAiMs)}ms | 最大:${maxMoveMs}ms | ${status}`);
               singleSlot = 0;
             }
             return result;
@@ -598,21 +683,24 @@
               curSigs[b] = extractSignature(curData, b * sliceLen, tensor.dims, sliceLen);
             }
             const C = curSigs[0].C;
-            const needFull = (!hasFullCache || forceFullNext || cellCache.length !== batchN || !cellCache[0] || !cellCache[0].batchOut);
+            const needFull = (!hasFullCache || cellCache.length !== batchN || !cellCache[0] || !cellCache[0].batchOut);
 
-            let dirtyIndices = [];
+            const dirtyItems = [];
             if (!needFull) {
               const oldSigs = cellCache.map(e => (e && e.sig) ? e.sig : null);
               const gShift = calcMedianShift(curSigs, oldSigs, C);
               for (let b = 0; b < batchN; b++) {
                 const entry = cellCache[b];
-                if (!entry || !entry.batchOut || isSigDifferent(curSigs[b], entry.sig, gShift, newSpan)) {
-                  dirtyIndices.push(b);
+                if (!entry || !entry.batchOut) {
+                  dirtyItems.push({ idx: b, score: 9.9 });
+                } else {
+                  const ev = evalSigDiff(curSigs[b], entry.sig, gShift, newSpan);
+                  if (ev.diff) dirtyItems.push({ idx: b, score: ev.score });
                 }
               }
+              dirtyItems.sort((a, b) => b.score - a.score);
             }
 
-            // ヘルパー：現在のキャッシュから全batchN分のTensorを組み立てる
             const buildMerged = () => {
               const outKeys = Object.keys(cellCache[0].batchOut);
               const mergedResult = {};
@@ -620,7 +708,10 @@
                 const sampleT = cellCache[0].batchOut[k];
                 const oSliceLen = sampleT.data.length;
                 const merged = new sampleT.constructor(batchN * oSliceLen);
-                for (let b = 0; b < batchN; b++) merged.set(cellCache[b].batchOut[k].data, b * oSliceLen);
+                for (let b = 0; b < batchN; b++) {
+                  const item = cellCache[b] && cellCache[b].batchOut && cellCache[b].batchOut[k];
+                  if (item) merged.set(item.data, b * oSliceLen);
+                }
                 const outDims = sampleT.dims.slice();
                 outDims[0] = batchN;
                 mergedResult[k] = new window.ort.Tensor(sampleT.type, merged, outDims);
@@ -628,45 +719,14 @@
               return mergedResult;
             };
 
-            // 全変化ゼロ -> 0ms即時返却
-            if (!needFull && dirtyIndices.length === 0) {
-              overflowStreak = 0;
-              prevOverflowSigs = null;
-              const tot = Math.round(performance.now() - tTotal0);
-              updateHud(`v${SHORT_VER} | B=${batchN} | 再:0/${batchN} | AI:0ms | 最大:${maxMoveMs}ms | 安定(${tot}ms)`);
-              return buildMerged();
-            }
-
-            // 多数マス急変 -> 手や揺れとみなしてフル推論を回避（0ms返却）
-            if (!needFull && dirtyIndices.length > MAX_BATCH_FAST) {
-              const fDelta = countFrameDelta(curSigs, prevOverflowSigs, newSpan);
-              prevOverflowSigs = curSigs;
-              if (fDelta <= 3) {
-                overflowStreak++;
-                if (overflowStreak >= STABLE_RESYNC_SCANS) {
-                  forceFullNext = true;
-                  overflowStreak = 0;
-                  updateHud(`v${SHORT_VER} | B=${batchN} | 再:0/${batchN} | 静止確認→次で再同期`);
-                  return buildMerged();
-                }
-              } else {
-                overflowStreak = 0;
-              }
-              updateHud(`v${SHORT_VER} | B=${batchN} | 再:0/${batchN} | 最大:${maxMoveMs}ms | 待機:手/揺れ(${dirtyIndices.length}マス,${overflowStreak}/${STABLE_RESYNC_SCANS})`);
-              return buildMerged();
-            }
-
-            // 通常移動（1〜10マス）-> 変化したマスだけ一括推論（200〜600ms前後）
-            if (!needFull && dirtyIndices.length > 0 && dirtyIndices.length <= MAX_BATCH_FAST) {
-              overflowStreak = 0;
-              prevOverflowSigs = null;
-              const subIn = new curData.constructor(dirtyIndices.length * sliceLen);
-              for (let i = 0; i < dirtyIndices.length; i++) {
-                const b = dirtyIndices[i];
+            const runSubset = async (indices, labelPrefix) => {
+              const subIn = new curData.constructor(indices.length * sliceLen);
+              for (let i = 0; i < indices.length; i++) {
+                const b = indices[i];
                 subIn.set(curData.subarray(b * sliceLen, (b + 1) * sliceLen), i * sliceLen);
               }
               const subDims = tensor.dims.slice();
-              subDims[0] = dirtyIndices.length;
+              subDims[0] = indices.length;
               const subFeeds = Object.assign({}, feeds);
               subFeeds[inKeys[0]] = new window.ort.Tensor(tensor.type, subIn, subDims);
 
@@ -675,12 +735,12 @@
               const aiMs = performance.now() - t0;
               const outKeys = Object.keys(subOut);
 
-              for (let i = 0; i < dirtyIndices.length; i++) {
-                const b = dirtyIndices[i];
+              for (let i = 0; i < indices.length; i++) {
+                const b = indices[i];
                 const batchOutMap = {};
                 for (const k of outKeys) {
                   const oT = subOut[k];
-                  const oSliceLen = oT.data.length / dirtyIndices.length;
+                  const oSliceLen = oT.data.length / indices.length;
                   const oSingleDims = oT.dims.slice();
                   oSingleDims[0] = 1;
                   batchOutMap[k] = {
@@ -696,11 +756,75 @@
               const mergedResult = buildMerged();
               const tot = Math.round(performance.now() - tTotal0);
               if (tot > maxMoveMs) maxMoveMs = tot;
-              updateHud(`v${SHORT_VER} | B=${batchN} | 再:${dirtyIndices.length}/${batchN} | AI:${Math.round(aiMs)}ms | 全体:${tot}ms | 最大:${maxMoveMs}ms | OK`);
+              updateHud(`v${SHORT_VER} | B=${batchN} | 再:${indices.length}/${batchN} | AI:${Math.round(aiMs)}ms | 最大:${maxMoveMs}ms | ${labelPrefix}`);
               return mergedResult;
+            };
+
+            // 変化ゼロ -> 0ms即時返却
+            if (!needFull && dirtyItems.length === 0) {
+              overflowStreak = 0;
+              prevOverflowSigs = null;
+              resyncRemaining = [];
+              window.__shogiV3State = "";
+              const tot = Math.round(performance.now() - tTotal0);
+              updateHud(`v${SHORT_VER} | B=${batchN} | 再:0/${batchN} | AI:0ms | 最大:${maxMoveMs}ms | 安定(${tot}ms)`);
+              return buildMerged();
             }
 
-            // 初回 or 静止確認後の全マス再同期
+            // 1〜8マス（通常1手）-> 全変化マスを即推論
+            if (!needFull && dirtyItems.length <= MAX_BATCH_FAST) {
+              overflowStreak = 0;
+              prevOverflowSigs = null;
+              resyncRemaining = [];
+              window.__shogiV3State = "";
+              return await runSubset(dirtyItems.map(x => x.idx), 'OK');
+            }
+
+            // 9〜28マス（中盤の影・部分遮蔽）-> 全停止させず、変化スコア上位8マスだけ即推論
+            if (!needFull && dirtyItems.length <= MEDIUM_SHADOW_MAX) {
+              overflowStreak = 0;
+              prevOverflowSigs = null;
+              resyncRemaining = [];
+              const topIdx = dirtyItems.slice(0, MAX_BATCH_FAST).map(x => x.idx);
+              window.__shogiV3State = `影追従(${topIdx.length}/${dirtyItems.length})`;
+              return await runSubset(topIdx, `影追従(${dirtyItems.length}→${topIdx.length})`);
+            }
+
+            // 29マス超（腕の遮蔽・カメラ揺れ）-> 静止確認後に8マスずつ分割同期（81マス一括9000msを封印）
+            if (!needFull && dirtyItems.length > MEDIUM_SHADOW_MAX) {
+              const fDelta = countFrameDelta(curSigs, prevOverflowSigs, newSpan);
+              prevOverflowSigs = curSigs;
+              if (resyncRemaining.length > 0 && fDelta <= 6) {
+                const remSet = new Set(resyncRemaining);
+                const targets = dirtyItems.filter(it => remSet.has(it.idx)).slice(0, CHUNK_RESYNC_SIZE).map(it => it.idx);
+                if (targets.length > 0) {
+                  const taken = new Set(targets);
+                  resyncRemaining = resyncRemaining.filter(i => !taken.has(i));
+                  window.__shogiV3State = `分割同期(残${resyncRemaining.length})`;
+                  return await runSubset(targets, `分割(${targets.length}/残${resyncRemaining.length})`);
+                }
+                resyncRemaining = [];
+              }
+              if (fDelta <= 4) {
+                overflowStreak++;
+                if (overflowStreak >= STABLE_RESYNC_SCANS) {
+                  overflowStreak = 0;
+                  const allIdx = dirtyItems.map(x => x.idx);
+                  const targets = allIdx.slice(0, CHUNK_RESYNC_SIZE);
+                  resyncRemaining = allIdx.slice(CHUNK_RESYNC_SIZE);
+                  window.__shogiV3State = `分割開始(残${resyncRemaining.length})`;
+                  return await runSubset(targets, `分割開始(${targets.length}/残${resyncRemaining.length})`);
+                }
+              } else {
+                overflowStreak = 0;
+                resyncRemaining = [];
+              }
+              window.__shogiV3State = `V4待機(${dirtyItems.length})`;
+              updateHud(`v${SHORT_VER} | B=${batchN} | 再:0/${batchN} | 最大:${maxMoveMs}ms | 待機:大変化(${dirtyItems.length}マス,${overflowStreak}/${STABLE_RESYNC_SCANS})`);
+              return buildMerged();
+            }
+
+            // 初回のみ全マス推論
             const t0 = performance.now();
             const fullOut = await origRun.call(this, feeds, ...args);
             const aiMs = performance.now() - t0;
@@ -724,10 +848,11 @@
             }
             globalSpan = newSpan;
             hasFullCache = true;
-            forceFullNext = false;
             overflowStreak = 0;
             prevOverflowSigs = null;
-            updateHud(`v${SHORT_VER} | B=${batchN} | 初回/再同期:${batchN} | AI:${Math.round(aiMs)}ms`);
+            resyncRemaining = [];
+            window.__shogiV3State = "";
+            updateHud(`v${SHORT_VER} | B=${batchN} | 初回全同期:${batchN} | AI:${Math.round(aiMs)}ms`);
             return fullOut;
           }
         }
@@ -736,26 +861,26 @@
       }
       return origRun.call(this, feeds, ...args);
     };
-    wrapped.__isShogiWrapV3 = true;
+    wrapped.__isShogiWrapV4 = true;
     return wrapped;
   }
 
   function hookOrt() {
     if (!window.ort || !window.ort.InferenceSession) return false;
     const IS = window.ort.InferenceSession;
-    if (IS.prototype && typeof IS.prototype.run === 'function' && !IS.prototype.run.__isShogiWrapV3) {
+    if (IS.prototype && typeof IS.prototype.run === 'function' && !IS.prototype.run.__isShogiWrapV4) {
       IS.prototype.run = wrapRun(IS.prototype.run);
     }
-    if (typeof IS.create === 'function' && !IS.create.__isShogiCreateWrapV3) {
+    if (typeof IS.create === 'function' && !IS.create.__isShogiCreateWrapV4) {
       const origCreate = IS.create.bind(IS);
       const wrappedCreate = async function(...args) {
         const sess = await origCreate(...args);
-        if (sess && typeof sess.run === 'function' && !sess.run.__isShogiWrapV3) {
+        if (sess && typeof sess.run === 'function' && !sess.run.__isShogiWrapV4) {
           sess.run = wrapRun(sess.run);
         }
         return sess;
       };
-      wrappedCreate.__isShogiCreateWrapV3 = true;
+      wrappedCreate.__isShogiCreateWrapV4 = true;
       IS.create = wrappedCreate;
     }
     updateHud(`v${SHORT_VER} | AIフック接続済（開始待ち）`);
@@ -2122,8 +2247,8 @@ window.__lastCommitAtMs = performance.now();
         }
       }
 
-      const pixelBonus = Math.min(2.5, Math.max(-2.0, (avgChangedDiff - medDiff - 6.0) * 0.15));
-      const untouchedPenalty = maxUnchangedDiff > avgChangedDiff * 1.15 ? -1.8 : 0.0;
+      const pixelBonus = Math.min(2.5, Math.max(-0.5, (avgChangedDiff - medDiff - 4.5) * 0.15));
+      const untouchedPenalty = maxUnchangedDiff > Math.max(medDiff * 2.5 + 8.0, avgChangedDiff * 1.8) ? -0.6 : 0.0;
       return {
         score: llGain + pixelBonus + untouchedPenalty,
         llGain,
@@ -2135,7 +2260,7 @@ window.__lastCommitAtMs = performance.now();
     async function recordMoveFromWarped(warpedRgba, requireStrictEvidence = false, ignorePixelGate = false) {
       if (!prevWarpedRgba) return false;
 const __sinceCommit = (gameState.moveCount > 0 && window.__lastCommitAtMs > 0) ? (performance.now() - window.__lastCommitAtMs) : 999999;
-if (requireStrictEvidence && !ignorePixelGate && __sinceCommit < 450) return false;
+if (requireStrictEvidence && !ignorePixelGate && __sinceCommit < 450) { window.__shogiSkipReason = "確定直後待機"; return false; }
       const probsAfter = await predictBoardProbs(warpedRgba);
       const rawDiffs = computeRawCellDiffs(prevWarpedRgba, warpedRgba);
       const sortedDiffs = Array.from(rawDiffs).sort((a, b) => a - b);
@@ -2186,17 +2311,18 @@ if (destPa.empty > 0.22 || (!ignorePixelGate && rawDiffs[dstIdx] < 5.5)) continu
           const isCapture = gameState.board[dstR][dstC] !== null;
 
           if (requireStrictEvidence) {
-            if (srcPa.empty < 0.35 || (!ignorePixelGate && rawDiffs[srcIdx] < 3.2)) continue;
-            if (destPa.empty > 0.50 || (!ignorePixelGate && rawDiffs[dstIdx] < 3.2)) continue;
-            if (isCapture && !ignorePixelGate && rawDiffs[dstIdx] < 4.0 && (destPa[m.piece] || 0) < 0.20) continue;
+            if (srcPa.empty < 0.32 || (!ignorePixelGate && rawDiffs[srcIdx] < 2.4)) continue;
+            if (destPa.empty > 0.55 || (!ignorePixelGate && rawDiffs[dstIdx] < 2.4)) continue;
+            if (isCapture && !ignorePixelGate && rawDiffs[dstIdx] < 2.8 && (destPa[m.piece] || 0) < 0.20) continue;
           }
           const ev = evaluateCandidateBoard(nextBoard, [srcIdx, dstIdx], probsAfter, llStay, rawDiffs, medDiff);
-          if (requireStrictEvidence && (ev.llGain < 0.85 || ev.score < 1.20)) continue;
+          if (requireStrictEvidence && (ev.llGain < 0.75 || ev.score < 0.95)) continue;
           scored.push({ move: m, ...ev });
         }
       }
 
       scored.sort((a, b) => b.score - a.score);
+if (scored.length === 0) window.__shogiSkipReason = "候補なし(閾値/影)";
 
       if (scored.length > 0) {
         const best = scored[0];
@@ -2208,7 +2334,7 @@ if (destPa.empty > 0.22 || (!ignorePixelGate && rawDiffs[dstIdx] < 5.5)) continu
         });
         const __curMark = gameState.turn === "sente" ? "▲" : "△";
 const __prevK = gameState.kifu.length > 0 ? gameState.kifu[gameState.kifu.length - 1] : null;
-if (__prevK && typeof __prevK.jp === "string" && __prevK.jp.startsWith(__curMark)) return false;
+if (__prevK && typeof __prevK.jp === "string" && __prevK.jp.startsWith(__curMark)) { window.__shogiSkipReason = "同一手番連続"; return false; }
 const moveJp = applyMoveToState(best.move, warpedRgba, probsAfter);
         settledGray = extractNormalizedGray180(warpedRgba);
         prevGray = new Float32Array(settledGray);
@@ -2602,13 +2728,14 @@ const nextTurn = snap2.gameState.turn === "sente" ? "gote" : "sente";
           const item = moveQueue.length > 1 ? moveQueue.splice(0, moveQueue.length).pop() : moveQueue.shift();
           phaseBadge.textContent = "🧠 81マス照合中...";
           phaseBadge.className = "phase-badge analyzing";
-          const ok = await recordMoveFromWarped(item.warpedRgba, true, false);
+          window.__shogiSkipReason = "";
+const ok = await recordMoveFromWarped(item.warpedRgba, true, false);
           if (!ok) {
             if (moveQueue.length === 0 && prevWarpedRgba) {
               settledGray = extractNormalizedGray180(prevWarpedRgba);
               prevGray = new Float32Array(settledGray);
             }
-            statusBar.textContent = "ℹ️ 変化量が小さくスキップしました（0.5秒静止後に自動再照合します）。";
+            statusBar.textContent = `ℹ スキップ(${window.__shogiSkipReason || "変化小"}${window.__shogiV3State ? " / " + window.__shogiV3State : ""}) 0.5秒後再照合`;
           }
         }
       } finally {
