@@ -195,8 +195,8 @@
 <script>
 /* ShogiSpeedFixV3: 精度100%維持・手ブレ/照明耐性6x6ブロック差分・スパイク遮断・実測HUD・HDズーム */
 (function installShogiSpeedFixV3() {
-  const TARGET_VER = "1797847689";
-  const SHORT_VER = "7689";
+  const TARGET_VER = "1797851556";
+  const SHORT_VER = "1556";
 
   // 0. 古いオフラインキャッシュを削除
   if ('caches' in window) {
@@ -223,15 +223,15 @@
   }
 
   // パラメータ（100%精度維持しつつ手ブレ・照明揺れ・手スパイクを遮断）
-  const G_SIDE = 8;                // 6x6ブロック平均（1〜2pxの机振動・ピント呼吸を吸収）
+  const G_SIDE = 6;                // 6x6ブロック平均（1〜2pxの机振動・ピント呼吸を吸収）
   const G_CELLS = G_SIDE * G_SIDE;
-  const STRUCT_MAD_TH = 0.018;     // 構造変化しきい値（駒の移動・成り・反転は0.05〜0.30）
-  const MAX_BLK_TH = 0.055;         // 局所ブロック変化しきい値（小駒・赤文字・歩の先端を検出）
-  const LOCAL_SHIFT_TH = 0.10;     // 局所輝度変化しきい値（影の耐性を確保しつつ大きく変化した時のみ再評価）
-  const CHROMA_DIFF_TH = 0.045;     // 色相変化しきい値（黒文字⇔赤文字の成りを検出）
-  const MAX_BATCH_FAST = 14;       // バッチ方式で通常1手として即計算する上限マス数
-  const MAX_SINGLE_FAST = 12;       // 1x81方式で通常1手として即計算する上限マス数
-  const STABLE_RESYNC_SCANS = 2;   // 多数マス変化が3回連続静止した場合のみ全マス再同期
+  const STRUCT_MAD_TH = 0.035;     // 構造変化しきい値（駒の移動・成り・反転は0.05〜0.30）
+  const MAX_BLK_TH = 0.11;         // 局所ブロック変化しきい値（小駒・赤文字・歩の先端を検出）
+  const LOCAL_SHIFT_TH = 0.15;     // 局所輝度変化しきい値（影の耐性を確保しつつ大きく変化した時のみ再評価）
+  const CHROMA_DIFF_TH = 0.07;     // 色相変化しきい値（黒文字⇔赤文字の成りを検出）
+  const MAX_BATCH_FAST = 10;       // バッチ方式で通常1手として即計算する上限マス数
+  const MAX_SINGLE_FAST = 8;       // 1x81方式で通常1手として即計算する上限マス数
+  const STABLE_RESYNC_SCANS = 3;   // 多数マス変化が3回連続静止した場合のみ全マス再同期
 
   let cellCache = [];
   let hasFullCache = false;
@@ -320,8 +320,8 @@
       return { blocks, means, C: 1, G: G_CELLS };
     }
 
-    const y0 = Math.floor(H * 0.04), y1 = Math.min(H, Math.ceil(H * 0.96));
-    const x0 = Math.floor(W * 0.04), x1 = Math.min(W, Math.ceil(W * 0.96));
+    const y0 = Math.floor(H * 0.08), y1 = Math.min(H, Math.ceil(H * 0.92));
+    const x0 = Math.floor(W * 0.08), x1 = Math.min(W, Math.ceil(W * 0.92));
     const cropH = Math.max(1, y1 - y0);
     const cropW = Math.max(1, x1 - x0);
     const step = (H > 48 || W > 48) ? 2 : 1;
@@ -509,7 +509,7 @@
             let result;
             if (cycleForceFull || (!inOverflowCooldown && !abortedThisCycle && diff)) {
               // 序盤に多数マス変化が検出されたら手・振動と判断して即中断（8000ms防止）
-              const earlyOverflow = !cycleForceFull && ((idx <= 20 && cycleDirtyCount >= 10) || cycleDirtyCount > MAX_SINGLE_FAST);
+              const earlyOverflow = !cycleForceFull && ((idx <= 20 && cycleDirtyCount >= 6) || cycleDirtyCount > MAX_SINGLE_FAST);
               if (earlyOverflow && entry && entry.singleOut) {
                 abortedThisCycle = true;
                 inOverflowCooldown = true;
@@ -559,7 +559,7 @@
                   overflowStreak = 0;
                   prevOverflowSigs = null;
                   status = '復帰';
-                } else if (fDelta <= 6) {
+                } else if (fDelta <= 3) {
                   overflowStreak++;
                   if (overflowStreak >= STABLE_RESYNC_SCANS) {
                     forceFullNext = true;
@@ -641,7 +641,7 @@
             if (!needFull && dirtyIndices.length > MAX_BATCH_FAST) {
               const fDelta = countFrameDelta(curSigs, prevOverflowSigs, newSpan);
               prevOverflowSigs = curSigs;
-              if (fDelta <= 6) {
+              if (fDelta <= 3) {
                 overflowStreak++;
                 if (overflowStreak >= STABLE_RESYNC_SCANS) {
                   forceFullNext = true;
@@ -2122,8 +2122,8 @@ window.__lastCommitAtMs = performance.now();
         }
       }
 
-      const pixelBonus = Math.min(2.5, Math.max(-0.8, (avgChangedDiff - medDiff - 5.0) * 0.15));
-      const untouchedPenalty = maxUnchangedDiff > Math.max(9.0, avgChangedDiff * 1.65) ? -0.9 : 0.0;
+      const pixelBonus = Math.min(2.5, Math.max(-2.0, (avgChangedDiff - medDiff - 6.0) * 0.15));
+      const untouchedPenalty = maxUnchangedDiff > avgChangedDiff * 1.15 ? -1.8 : 0.0;
       return {
         score: llGain + pixelBonus + untouchedPenalty,
         llGain,
@@ -2135,7 +2135,7 @@ window.__lastCommitAtMs = performance.now();
     async function recordMoveFromWarped(warpedRgba, requireStrictEvidence = false, ignorePixelGate = false) {
       if (!prevWarpedRgba) return false;
 const __sinceCommit = (gameState.moveCount > 0 && window.__lastCommitAtMs > 0) ? (performance.now() - window.__lastCommitAtMs) : 999999;
-if (requireStrictEvidence && !ignorePixelGate && __sinceCommit < 300) return false;
+if (requireStrictEvidence && !ignorePixelGate && __sinceCommit < 450) return false;
       const probsAfter = await predictBoardProbs(warpedRgba);
       const rawDiffs = computeRawCellDiffs(prevWarpedRgba, warpedRgba);
       const sortedDiffs = Array.from(rawDiffs).sort((a, b) => a - b);
@@ -2169,15 +2169,15 @@ if (requireStrictEvidence && !ignorePixelGate && __sinceCommit < 300) return fal
             if (anyOwnPieceVacated) continue;
             if (prevProbs && prevProbs[dstR][dstC].probs.empty < 0.45) continue;
             if (gameState.lastTo && m.to[0] === gameState.lastTo[0] && m.to[1] === gameState.lastTo[1]) continue;
-if (__sinceCommit < 650) continue;
-if (gameState.lastFrom && m.to[0] === gameState.lastFrom[0] && m.to[1] === gameState.lastFrom[1] && __sinceCommit < 1100) continue;
-if (destPa.empty > 0.32 || (!ignorePixelGate && rawDiffs[dstIdx] < 4.0)) continue;
+if (__sinceCommit < 1100) continue;
+if (gameState.lastFrom && m.to[0] === gameState.lastFrom[0] && m.to[1] === gameState.lastFrom[1] && __sinceCommit < 1800) continue;
+if (destPa.empty > 0.22 || (!ignorePixelGate && rawDiffs[dstIdx] < 5.5)) continue;
             const pieceProb = destPa[m.piece] || 0;
-            if (pieceProb < 0.30 || probsAfter[dstR][dstC].bestCls !== m.piece) continue;
+            if (pieceProb < 0.42 || probsAfter[dstR][dstC].bestCls !== m.piece) continue;
           }
           const ev = evaluateCandidateBoard(nextBoard, [dstIdx], probsAfter, llStay, rawDiffs, medDiff);
           ev.score += (destPa[m.piece] || 0) * 0.4;
-          if (requireStrictEvidence && (ev.llGain < 1.20 || ev.score < 1.45)) continue;
+          if (requireStrictEvidence && (ev.llGain < 1.65 || ev.score < 1.95)) continue;
           scored.push({ move: m, ...ev });
         } else {
           const srcR = m.from[1] - 1, srcC = 9 - m.from[0];
@@ -2186,12 +2186,12 @@ if (destPa.empty > 0.32 || (!ignorePixelGate && rawDiffs[dstIdx] < 4.0)) continu
           const isCapture = gameState.board[dstR][dstC] !== null;
 
           if (requireStrictEvidence) {
-            if (srcPa.empty < 0.30 || (!ignorePixelGate && rawDiffs[srcIdx] < 2.2)) continue;
-            if (destPa.empty > 0.55 || (!ignorePixelGate && rawDiffs[dstIdx] < 2.2)) continue;
-            if (isCapture && !ignorePixelGate && rawDiffs[dstIdx] < 2.5 && (destPa[m.piece] || 0) < 0.20) continue;
+            if (srcPa.empty < 0.35 || (!ignorePixelGate && rawDiffs[srcIdx] < 3.2)) continue;
+            if (destPa.empty > 0.50 || (!ignorePixelGate && rawDiffs[dstIdx] < 3.2)) continue;
+            if (isCapture && !ignorePixelGate && rawDiffs[dstIdx] < 4.0 && (destPa[m.piece] || 0) < 0.20) continue;
           }
           const ev = evaluateCandidateBoard(nextBoard, [srcIdx, dstIdx], probsAfter, llStay, rawDiffs, medDiff);
-          if (requireStrictEvidence && (ev.llGain < 0.70 || ev.score < 0.90)) continue;
+          if (requireStrictEvidence && (ev.llGain < 0.85 || ev.score < 1.20)) continue;
           scored.push({ move: m, ...ev });
         }
       }
@@ -2306,7 +2306,7 @@ const nextTurn = gameState.turn === "sente" ? "gote" : "sente";
     async function reconcileBoardWithCamera(manualTrigger = false) {
       if (!session || isReconciling || isProcessingQueue) return;
 const __recSinceCommit = (gameState.moveCount > 0 && window.__lastCommitAtMs > 0) ? (performance.now() - window.__lastCommitAtMs) : 999999;
-if (!manualTrigger && __recSinceCommit < 300) return;
+if (!manualTrigger && __recSinceCommit < 450) return;
       isReconciling = true;
       lastVerifiedMoveCount = gameState.moveCount;
       try {
@@ -2346,14 +2346,14 @@ if (!manualTrigger && __recSinceCommit < 300) return;
   const __dEmpty = (__dCell && __dCell.probs && __dCell.probs.empty) || 0;
   const __dPiece = (__dCell && __dCell.probs && __dCell.probs[m1.piece]) || 0;
   const __isLT = snap1.gameState.lastTo && m1.to[0] === snap1.gameState.lastTo[0] && m1.to[1] === snap1.gameState.lastTo[1];
-  const __isRecentLF = snap1.gameState.lastFrom && m1.to[0] === snap1.gameState.lastFrom[0] && m1.to[1] === snap1.gameState.lastFrom[1] && __recSinceCommit < 1100;
-  if (__isLT || __isRecentLF || __recSinceCommit < 650 || __dEmpty > 0.32 || __dPiece < 0.30 || !__dCell || __dCell.bestCls !== m1.piece) continue;
+  const __isRecentLF = snap1.gameState.lastFrom && m1.to[0] === snap1.gameState.lastFrom[0] && m1.to[1] === snap1.gameState.lastFrom[1] && __recSinceCommit < 1800;
+  if (__isLT || __isRecentLF || __recSinceCommit < 1100 || __dEmpty > 0.22 || __dPiece < 0.42 || !__dCell || __dCell.bestCls !== m1.piece) continue;
 }
 const b1 = applyMoveOnTempBoard(snap1.gameState.board, m1, snap1.gameState.turn);
           const mis1 = getBoardMismatches(b1, probsNow);
           if (mis1.length >= best1Mis && mis1.length > 0) continue;
           const ll1 = computeBoardLogLikelihood(b1, probsNow);
-          const __minLL1 = (!manualTrigger && m1.type === "drop") ? Math.max(best1LL, llCur + 1.45) : best1LL;
+          const __minLL1 = (!manualTrigger && m1.type === "drop") ? Math.max(best1LL, llCur + 2.0) : best1LL;
 if (ll1 > __minLL1 && mis1.length <= best1Mis) {
             best1LL = ll1;
             best1Mis = mis1.length;
