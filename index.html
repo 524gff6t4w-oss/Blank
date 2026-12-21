@@ -195,8 +195,8 @@
 <script>
 /* ShogiSpeedFixV4: 6x6軽量維持・影キャンセル(ゲイン補正)・8マス分割更新(9000ms防止)・HUD・HDズーム */
 (function installShogiSpeedFixV4() {
-  const TARGET_VER = "1797854106";
-  const SHORT_VER = "4106";
+  const TARGET_VER = "1797854414";
+  const SHORT_VER = "4414";
 
   if ('caches' in window) {
     caches.keys().then(keys => {
@@ -225,12 +225,13 @@
   const G_CELLS = G_SIDE * G_SIDE;
   const STRUCT_MAD_TH = 0.036;     // 構造変化しきい値（ゲイン補正後なので影ではほぼ反応しない）
   const MAX_BLK_TH = 0.115;        // 局所ブロック変化しきい値
-  const STD_DIFF_TH = 0.045;       // コントラスト幅変化（空マス⇔駒ありを確実に検出）
-  const LOCAL_SHIFT_TH = 0.26;     // 単なる暗転(影)は無視（0.15→0.26に緩和）
-  const CHROMA_DIFF_TH = 0.065;    // 色相変化（黒字⇔赤字の成りを検出）
-  const MAX_BATCH_FAST = 8;        // 1回のAI推論上限（最大8マス＝1000ms以内を狙う）
-  const MAX_SINGLE_FAST = 8;       // 1x81方式の1サイクル上限
-  const CHUNK_RESYNC_SIZE = 8;     // 大変化の静止後も8マスずつ分割更新（81マス一括を回避）
+  const STD_RATIO_TH = 2.2;
+  const STD_MIN_ACTIVE = 0.055;       // コントラスト幅変化（空マス⇔駒ありを確実に検出）
+  const LOCAL_SHIFT_TH = 0.30;     // 単なる暗転(影)は無視（0.15→0.26に緩和）
+  const CHROMA_DIFF_TH = 0.095;    // 色相変化（黒字⇔赤字の成りを検出）
+  const MAX_BATCH_FAST = 4;        // 1回のAI推論上限（最大8マス＝1000ms以内を狙う）
+  const MAX_SINGLE_FAST = 4;       // 1x81方式の1サイクル上限
+  const CHUNK_RESYNC_SIZE = 4;     // 大変化の静止後も8マスずつ分割更新（81マス一括を回避）
   const MEDIUM_SHADOW_MAX = 28;    // 9〜28マス変化は中盤の影とみなし上位8マスずつ即追従
   const STABLE_RESYNC_SCANS = 2;   // 29マス超の大変化は2回静止確認後に分割更新開始
 
@@ -440,22 +441,26 @@
       );
     }
 
-    let sumAbs = 0, maxBlk = 0, maxStdDiff = 0;
+    let sumAbs = 0, maxBlk = 0, maxStdRatio = 1.0;
     for (let c = 0; c < C; c++) {
       const cOff = c * G;
       const curM = curSig.means[c];
       const refM = refSig.means[c];
       const curS = curSig.stds ? curSig.stds[c] : 0;
-      const refS = refSig.stds ? refSig.stds[c] : 0;
-      const stdDiff = Math.abs(curS - refS) * invSpan;
-      if (stdDiff > maxStdDiff) maxStdDiff = stdDiff;
+      const refS = curSig.stds ? curSig.stds[c] : 0;
+      const minS = Math.min(curS, refS);
+      const maxS = Math.max(curS, refS);
+      if (maxS >= STD_MIN_ACTIVE * span) {
+        const ratio = maxS / Math.max(minS, 0.018 * span);
+        if (ratio > maxStdRatio) maxStdRatio = ratio;
+      }
 
-      // 影による一様なコントラスト低下を補正（0.50〜2.00倍まで吸収）
+      // 影による一様なコントラスト低下を補正（0.45〜2.20倍まで吸収）
       let gain = 1.0;
       if (curS >= 0.028 * span && refS >= 0.028 * span) {
         gain = curS / refS;
-        if (gain < 0.50) gain = 0.50;
-        else if (gain > 2.00) gain = 2.00;
+        if (gain < 0.45) gain = 0.45;
+        else if (gain > 2.20) gain = 2.20;
       }
       const invGain = 1.0 / gain;
       for (let g = 0; g < G; g++) {
@@ -468,12 +473,13 @@
       }
     }
     const structMad = sumAbs / (C * G || 1);
-    const diff = (structMad >= STRUCT_MAD_TH) || (maxBlk >= MAX_BLK_TH) || (maxStdDiff >= STD_DIFF_TH) || (chromaDiff >= CHROMA_DIFF_TH) || (maxLocalShift >= LOCAL_SHIFT_TH);
-    const score = (structMad / STRUCT_MAD_TH) * 1.4
-                + (maxBlk / MAX_BLK_TH) * 0.9
-                + (maxStdDiff / STD_DIFF_TH) * 1.1
-                + (chromaDiff / CHROMA_DIFF_TH) * 0.8
-                + (maxLocalShift / LOCAL_SHIFT_TH) * 0.25;
+    const stdHit = maxStdRatio >= STD_RATIO_TH;
+    const diff = (structMad >= STRUCT_MAD_TH) || (maxBlk >= MAX_BLK_TH) || stdHit || (chromaDiff >= CHROMA_DIFF_TH) || (maxLocalShift >= LOCAL_SHIFT_TH);
+    const score = (structMad / STRUCT_MAD_TH) * 1.6
+                + (maxBlk / MAX_BLK_TH) * 1.0
+                + (stdHit ? (maxStdRatio / STD_RATIO_TH) * 1.2 : 0)
+                + (chromaDiff / CHROMA_DIFF_TH) * 0.6
+                + (maxLocalShift / LOCAL_SHIFT_TH) * 0.2;
     return { diff, score };
   }
 
