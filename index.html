@@ -1400,9 +1400,9 @@
         if (!clsRes.ok) throw new Error("classes.json HTTP " + clsRes.status);
         classes = await clsRes.json();
 
-        statusBar.textContent = "2/2: AIモデル（shogi_model.onnx?v=1797389540）を読み込み中...";
-        const modelRes = await fetch("./shogi_model.onnx?v=1797389540");
-        if (!modelRes.ok) throw new Error("shogi_model.onnx?v=1797389540 HTTP " + modelRes.status);
+        statusBar.textContent = "2/2: AIモデル（shogi_model.onnx?v=1797913988）を読み込み中...";
+        const modelRes = await fetch("./shogi_model.onnx?v=1797913988");
+        if (!modelRes.ok) throw new Error("shogi_model.onnx?v=1797913988 HTTP " + modelRes.status);
         const modelBuf = await modelRes.arrayBuffer();
 
         session = await ort.InferenceSession.create(modelBuf, { executionProviders: ["wasm"] });
