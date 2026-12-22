@@ -195,8 +195,8 @@
 <script>
 /* ShogiSpeedFixV4: 6x6軽量維持・影キャンセル(ゲイン補正)・8マス分割更新(9000ms防止)・HUD・HDズーム */
 (function installShogiSpeedFixV4() {
-  const TARGET_VER = "1797855259";
-  const SHORT_VER = "5259";
+  const TARGET_VER = "1797904403";
+  const SHORT_VER = "4403";
 
   if ('caches' in window) {
     caches.keys().then(keys => {
@@ -2330,11 +2330,14 @@ if (__sinceCommit < 600) { __setDropDiag(rawDiffs[dstIdx] || 0, `打待機[${m.t
 if (gameState.lastFrom && m.to[0] === gameState.lastFrom[0] && m.to[1] === gameState.lastFrom[1] && __sinceCommit < 1000) { __setDropDiag(rawDiffs[dstIdx] || 0, `打待機[${m.to[0]}${m.to[1]}](元マス)`, dstIdx, destPa.empty); continue; }
 if (destPa.empty > 0.36 || (!ignorePixelGate && rawDiffs[dstIdx] < 3.8)) { __setDropDiag(rawDiffs[dstIdx] || 0, `打弾き[${m.to[0]}${m.to[1]}] 空${Math.round(destPa.empty*100)}%/差${rawDiffs[dstIdx].toFixed(1)}/1位${probsAfter[dstR][dstC].bestCls}`, dstIdx, destPa.empty); continue; }
             const pieceProb = destPa[m.piece] || 0;
-            if (pieceProb < 0.25 && probsAfter[dstR][dstC].bestCls !== m.piece) { __setDropDiag(rawDiffs[dstIdx] || 0, `打駒不一致[${m.to[0]}${m.to[1]}] ${m.piece}${Math.round(pieceProb*100)}%/1位${probsAfter[dstR][dstC].bestCls}`, dstIdx, destPa.empty); continue; }
+            if (pieceProb < 0.20 && probsAfter[dstR][dstC].bestCls !== m.piece) { if (typeof __setDropDiag === "function") __setDropDiag(rawDiffs[dstIdx] || 0, `打駒不一致[${m.to[0]}${m.to[1]}] ${m.piece}${Math.round(pieceProb*100)}%/1位${probsAfter[dstR][dstC].bestCls}`, dstIdx, destPa.empty); continue; }
           }
           const ev = evaluateCandidateBoard(nextBoard, [dstIdx], probsAfter, llStay, rawDiffs, medDiff);
           ev.score += (destPa[m.piece] || 0) * 1.4;
-          if (requireStrictEvidence && (ev.llGain < 1.15 || ev.score < 1.50)) { __setDropDiag(rawDiffs[dstIdx] || 0, `打尤度[${m.to[0]}${m.to[1]}] g${ev.llGain.toFixed(2)}/s${ev.score.toFixed(2)}`, dstIdx, destPa.empty); continue; }
+          const __dropClear = (destPa.empty <= 0.25 && (ignorePixelGate || rawDiffs[dstIdx] >= 4.5));
+const __minDropGain = __dropClear ? 0.60 : 1.05;
+const __minDropScore = __dropClear ? 1.10 : 1.40;
+if (requireStrictEvidence && (ev.llGain < __minDropGain || ev.score < __minDropScore)) { if (typeof __setDropDiag === "function") __setDropDiag(rawDiffs[dstIdx] || 0, `打尤度[${m.to[0]}${m.to[1]}] g${ev.llGain.toFixed(2)}/s${ev.score.toFixed(2)}/空${Math.round(destPa.empty*100)}%`, dstIdx, destPa.empty); continue; }
           scored.push({ move: m, ...ev });
         } else {
           const srcR = m.from[1] - 1, srcC = 9 - m.from[0];
@@ -2381,11 +2384,38 @@ if (scored.length === 0) {
         const __curMark = gameState.turn === "sente" ? "▲" : "△";
 const __prevK = gameState.kifu.length > 0 ? gameState.kifu[gameState.kifu.length - 1] : null;
 if (__prevK && typeof __prevK.jp === "string" && __prevK.jp.startsWith(__curMark)) { window.__shogiSkipReason = "同一手番連続"; return false; }
+if (requireStrictEvidence && best.move.type === "drop" && typeof window.__shogiQueueForceCell === "function") {
+  const __uHandCnt = new Set(gameState.hands[gameState.turn]).size;
+  if (__uHandCnt >= 2) {
+    const __vTo = best.move.to;
+    const __vIdx = (__vTo[1] - 1) * 9 + (9 - __vTo[0]);
+    const __vNow = performance.now();
+    const __dv = window.__shogiDropVerify;
+    const __vOk = __dv && __dv.moveCount === gameState.moveCount && __dv.turn === gameState.turn && __dv.dstIdx === __vIdx && (__vNow - __dv.at) >= 200 && (__vNow - __dv.at) < 5000;
+    if (!__vOk) {
+      window.__shogiDropVerify = { moveCount: gameState.moveCount, turn: gameState.turn, dstIdx: __vIdx, at: __vNow };
+      window.__shogiQueueForceCell(__vIdx);
+      window.__shogiSkipReason = `打再確認[${__vTo[0]}${__vTo[1]}]`;
+      return false;
+    }
+    window.__shogiDropVerify = null;
+  }
+}
+const __preDropHandSnap = gameState.hands[gameState.turn].slice();
 const moveJp = applyMoveToState(best.move, warpedRgba, probsAfter);
+let __dropInfoTag = "";
+if (best.move.type === "drop") {
+  const __jpM = {pawn:"歩",lance:"香",knight:"桂",silver:"銀",gold:"金",bishop:"角",rook:"飛"};
+  const __dR = best.move.to[1] - 1, __dC = 9 - best.move.to[0];
+  const __dp = (probsAfter[__dR] && probsAfter[__dR][__dC] && probsAfter[__dR][__dC].probs) || {};
+  const __uList = [...new Set(__preDropHandSnap)].sort((a, b) => (__dp[b] || 0) - (__dp[a] || 0)).slice(0, 2);
+  const __s = __uList.map(k => `${__jpM[k] || k}${Math.round((__dp[k] || 0) * 100)}%`).join("/");
+  __dropInfoTag = ` [${__s}/空${Math.round((__dp.empty || 0) * 100)}%]`;
+}
         settledGray = extractNormalizedGray180(warpedRgba);
         prevGray = new Float32Array(settledGray);
         renderGameUI();
-        statusBar.textContent = `✅ ${gameState.moveCount}手目 記録完了：${moveJp} (${Math.round(lastAiMs)}ms / 尤度:+${best.llGain.toFixed(1)})`;
+        statusBar.textContent = `✅ ${gameState.moveCount}手目 記録完了：${moveJp}${__dropInfoTag} (${Math.round(lastAiMs)}ms / 尤度:+${best.llGain.toFixed(1)})`;
         return true;
       }
 
@@ -2493,6 +2523,7 @@ if (!manualTrigger && __recSinceCommit < 450) return;
 
         // 0. まず「未記録の手（1手目を含む）」が盤上に存在するかフォワード補完チェック
         const forwardOk = await recordMoveFromWarped(warpedRgba, true, true);
+if (window.__shogiDropVerify && (performance.now() - window.__shogiDropVerify.at) < 220) return;
         if (forwardOk) {
           lastVerifiedMoveCount = gameState.moveCount;
           return;
@@ -2525,7 +2556,12 @@ const b1 = applyMoveOnTempBoard(snap1.gameState.board, m1, snap1.gameState.turn)
           const mis1 = getBoardMismatches(b1, probsNow);
           if (mis1.length >= best1Mis && mis1.length > 0) continue;
           const ll1 = computeBoardLogLikelihood(b1, probsNow);
-          const __minLL1 = (!manualTrigger && m1.type === "drop") ? Math.max(best1LL, llCur + 1.35) : best1LL;
+          let __dEmp1 = 1.0;
+if (m1.type === "drop") {
+  const __dc1 = probsNow[m1.to[1] - 1] && probsNow[m1.to[1] - 1][9 - m1.to[0]];
+  __dEmp1 = (__dc1 && __dc1.probs && __dc1.probs.empty != null) ? __dc1.probs.empty : 1.0;
+}
+const __minLL1 = (!manualTrigger && m1.type === "drop") ? Math.max(best1LL, llCur + (__dEmp1 <= 0.25 ? 0.90 : 1.35)) : best1LL;
 if (ll1 > __minLL1 && mis1.length <= best1Mis) {
             best1LL = ll1;
             best1Mis = mis1.length;
