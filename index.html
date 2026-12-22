@@ -1010,7 +1010,18 @@
   }, true);
 })();
 </script>
-</head>
+
+    <style>
+        /* 自動確定の進行状況バーやテキストを隠す */
+        #progress-container, .progress-bar-wrapper, #status-text, #confirm-message {
+            display: none !important;
+        }
+        /* 不要な手動ボタンやキャンセルボタンを隠す */
+        #manual-confirm-btn, #cancel-btn, .debug-btn {
+            display: none !important;
+        }
+    </style>
+    </head>
 <body>
   <header>
     <h1>将棋AI 自動棋譜レコーダー</h1>
