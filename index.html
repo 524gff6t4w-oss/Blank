@@ -195,8 +195,8 @@
 <script>
 /* ShogiSpeedFixV4: 6x6軽量維持・影キャンセル(ゲイン補正)・8マス分割更新(9000ms防止)・HUD・HDズーム */
 (function installShogiSpeedFixV4() {
-  const TARGET_VER = "1797904403";
-  const SHORT_VER = "4403";
+  const TARGET_VER = "1797907044";
+  const SHORT_VER = "7044";
 
   if ('caches' in window) {
     caches.keys().then(keys => {
@@ -2289,13 +2289,16 @@ if (requireStrictEvidence && !ignorePixelGate && __sinceCommit < 450) { window._
       const llStay = computeBoardLogLikelihood(gameState.board, probsAfter);
       const legalMoves = generateLegalMovesForTurn(gameState.board, gameState.hands, gameState.turn);
       const scored = [];
+const __dropSqCands = {};
 window.__shogiDropDiag = "";
 let __maxDropDiff = -1;
 let __bestDropIdx = -1;
 let __bestDropEmpty = 0;
-const __setDropDiag = (diffVal, msg, idxVal, empVal) => {
-  if (diffVal > __maxDropDiff) {
+let __maxDropPrio = -1;
+const __setDropDiag = (diffVal, msg, idxVal, empVal, prio = 1) => {
+  if (diffVal > __maxDropDiff || (diffVal === __maxDropDiff && prio > __maxDropPrio)) {
     __maxDropDiff = diffVal;
+    __maxDropPrio = prio;
     window.__shogiDropDiag = msg;
     __bestDropIdx = idxVal;
     __bestDropEmpty = empVal;
@@ -2322,24 +2325,41 @@ const __setDropDiag = (diffVal, msg, idxVal, empVal) => {
         const destPa = probsAfter[dstR][dstC].probs;
 
         if (m.type === "drop") {
-          if (requireStrictEvidence) {
-            if (anyOwnPieceVacated) continue;
-            if (prevProbs && prevProbs[dstR][dstC].probs.empty < 0.45) continue;
-            if (gameState.lastTo && m.to[0] === gameState.lastTo[0] && m.to[1] === gameState.lastTo[1]) continue;
-if (__sinceCommit < 600) { __setDropDiag(rawDiffs[dstIdx] || 0, `打待機[${m.to[0]}${m.to[1]}](直後)`, dstIdx, destPa.empty); continue; }
-if (gameState.lastFrom && m.to[0] === gameState.lastFrom[0] && m.to[1] === gameState.lastFrom[1] && __sinceCommit < 1000) { __setDropDiag(rawDiffs[dstIdx] || 0, `打待機[${m.to[0]}${m.to[1]}](元マス)`, dstIdx, destPa.empty); continue; }
-if (destPa.empty > 0.36 || (!ignorePixelGate && rawDiffs[dstIdx] < 3.8)) { __setDropDiag(rawDiffs[dstIdx] || 0, `打弾き[${m.to[0]}${m.to[1]}] 空${Math.round(destPa.empty*100)}%/差${rawDiffs[dstIdx].toFixed(1)}/1位${probsAfter[dstR][dstC].bestCls}`, dstIdx, destPa.empty); continue; }
-            const pieceProb = destPa[m.piece] || 0;
-            if (pieceProb < 0.20 && probsAfter[dstR][dstC].bestCls !== m.piece) { if (typeof __setDropDiag === "function") __setDropDiag(rawDiffs[dstIdx] || 0, `打駒不一致[${m.to[0]}${m.to[1]}] ${m.piece}${Math.round(pieceProb*100)}%/1位${probsAfter[dstR][dstC].bestCls}`, dstIdx, destPa.empty); continue; }
-          }
-          const ev = evaluateCandidateBoard(nextBoard, [dstIdx], probsAfter, llStay, rawDiffs, medDiff);
-          ev.score += (destPa[m.piece] || 0) * 1.4;
-          const __dropClear = (destPa.empty <= 0.25 && (ignorePixelGate || rawDiffs[dstIdx] >= 4.5));
-const __minDropGain = __dropClear ? 0.60 : 1.05;
-const __minDropScore = __dropClear ? 1.10 : 1.40;
-if (requireStrictEvidence && (ev.llGain < __minDropGain || ev.score < __minDropScore)) { if (typeof __setDropDiag === "function") __setDropDiag(rawDiffs[dstIdx] || 0, `打尤度[${m.to[0]}${m.to[1]}] g${ev.llGain.toFixed(2)}/s${ev.score.toFixed(2)}/空${Math.round(destPa.empty*100)}%`, dstIdx, destPa.empty); continue; }
-          scored.push({ move: m, ...ev });
-        } else {
+  if (!requireStrictEvidence) {
+    const ev = evaluateCandidateBoard(nextBoard, [dstIdx], probsAfter, llStay, rawDiffs, medDiff);
+    ev.score += (destPa[m.piece] || 0) * 1.4;
+    scored.push({ move: m, ...ev });
+  } else {
+    if (anyOwnPieceVacated) continue;
+    if (prevProbs && prevProbs[dstR][dstC].probs.empty < 0.45) continue;
+    if (gameState.lastTo && m.to[0] === gameState.lastTo[0] && m.to[1] === gameState.lastTo[1]) continue;
+    if (__sinceCommit < 600) {
+      if (typeof __setDropDiag === "function") __setDropDiag(rawDiffs[dstIdx] || 0, `打待機[${m.to[0]}${m.to[1]}](直後)`, dstIdx, destPa.empty, 1);
+      continue;
+    }
+    if (gameState.lastFrom && m.to[0] === gameState.lastFrom[0] && m.to[1] === gameState.lastFrom[1] && __sinceCommit < 1000) {
+      if (typeof __setDropDiag === "function") __setDropDiag(rawDiffs[dstIdx] || 0, `打待機[${m.to[0]}${m.to[1]}](元マス)`, dstIdx, destPa.empty, 1);
+      continue;
+    }
+    if (destPa.empty > 0.36 || (!ignorePixelGate && rawDiffs[dstIdx] < 3.8)) {
+      if (typeof __setDropDiag === "function") __setDropDiag(rawDiffs[dstIdx] || 0, `打弾き[${m.to[0]}${m.to[1]}] 空${Math.round(destPa.empty * 100)}%/差${(rawDiffs[dstIdx] || 0).toFixed(1)}/1位${probsAfter[dstR][dstC].bestCls}`, dstIdx, destPa.empty, 2);
+      continue;
+    }
+    if (!__dropSqCands[dstIdx]) __dropSqCands[dstIdx] = [];
+    __dropSqCands[dstIdx].push({
+      move: m,
+      nextBoard,
+      dstIdx,
+      dstR,
+      dstC,
+      pieceProb: destPa[m.piece] || 0,
+      emptyProb: destPa.empty,
+      bestCls: probsAfter[dstR][dstC].bestCls,
+      diff: rawDiffs[dstIdx] || 0,
+      probsSnap: probsAfter[dstR][dstC].probs
+    });
+  }
+} else {
           const srcR = m.from[1] - 1, srcC = 9 - m.from[0];
           const srcIdx = srcR * 9 + srcC;
           const srcPa = probsAfter[srcR][srcC].probs;
@@ -2374,6 +2394,29 @@ if (scored.length === 0) {
 }
 
       if (scored.length > 0) {
+  if (typeof window.__shogiHideDropPicker === "function") window.__shogiHideDropPicker();
+  window.__shogiDropAcc = null;
+} else if (requireStrictEvidence && typeof window.__shogiHandleDropDecision === "function") {
+  const __handledDrop = window.__shogiHandleDropDecision(__dropSqCands, {
+    warpedRgba,
+    probsAfter,
+    llStay,
+    rawDiffs,
+    medDiff,
+    ignorePixelGate,
+    gameState,
+    applyMoveToState,
+    evaluateCandidateBoard,
+    setStatus: (msg) => { if (typeof statusBar !== "undefined" && statusBar) statusBar.textContent = msg; },
+    triggerRecheck: () => {
+      if (typeof isAutoRecording !== "undefined" && isAutoRecording && typeof isProcessingQueue !== "undefined" && !isProcessingQueue && typeof isReconciling !== "undefined" && !isReconciling && typeof reconcileBoardWithCamera === "function") {
+        reconcileBoardWithCamera(false);
+      }
+    }
+  });
+  if (__handledDrop) return true;
+}
+if (scored.length > 0) {
         const best = scored[0];
         historyStack.push({
           gameState: JSON.parse(JSON.stringify(gameState)),
@@ -2384,23 +2427,7 @@ if (scored.length === 0) {
         const __curMark = gameState.turn === "sente" ? "▲" : "△";
 const __prevK = gameState.kifu.length > 0 ? gameState.kifu[gameState.kifu.length - 1] : null;
 if (__prevK && typeof __prevK.jp === "string" && __prevK.jp.startsWith(__curMark)) { window.__shogiSkipReason = "同一手番連続"; return false; }
-if (requireStrictEvidence && best.move.type === "drop" && typeof window.__shogiQueueForceCell === "function") {
-  const __uHandCnt = new Set(gameState.hands[gameState.turn]).size;
-  if (__uHandCnt >= 2) {
-    const __vTo = best.move.to;
-    const __vIdx = (__vTo[1] - 1) * 9 + (9 - __vTo[0]);
-    const __vNow = performance.now();
-    const __dv = window.__shogiDropVerify;
-    const __vOk = __dv && __dv.moveCount === gameState.moveCount && __dv.turn === gameState.turn && __dv.dstIdx === __vIdx && (__vNow - __dv.at) >= 200 && (__vNow - __dv.at) < 5000;
-    if (!__vOk) {
-      window.__shogiDropVerify = { moveCount: gameState.moveCount, turn: gameState.turn, dstIdx: __vIdx, at: __vNow };
-      window.__shogiQueueForceCell(__vIdx);
-      window.__shogiSkipReason = `打再確認[${__vTo[0]}${__vTo[1]}]`;
-      return false;
-    }
-    window.__shogiDropVerify = null;
-  }
-}
+
 const __preDropHandSnap = gameState.hands[gameState.turn].slice();
 const moveJp = applyMoveToState(best.move, warpedRgba, probsAfter);
 let __dropInfoTag = "";
@@ -2523,7 +2550,7 @@ if (!manualTrigger && __recSinceCommit < 450) return;
 
         // 0. まず「未記録の手（1手目を含む）」が盤上に存在するかフォワード補完チェック
         const forwardOk = await recordMoveFromWarped(warpedRgba, true, true);
-if (window.__shogiDropVerify && (performance.now() - window.__shogiDropVerify.at) < 220) return;
+if (!manualTrigger && typeof window.__shogiDropBusy === 'function' && window.__shogiDropBusy()) return;
         if (forwardOk) {
           lastVerifiedMoveCount = gameState.moveCount;
           return;
@@ -3528,5 +3555,321 @@ const ok = await recordMoveFromWarped(item.warpedRgba, true, false);
   </div>
 
 <script>if('serviceWorker' in navigator){navigator.serviceWorker.register('./sw.js');}</script>
+<script>
+/* ShogiDropPrecisionV1: 合法手限定比較・1マス2回クリーン平均・曖昧時1タップ確認バー */
+(function installShogiDropPrecisionV1() {
+  const JP = {
+    pawn: "歩", lance: "香", knight: "桂", silver: "銀", gold: "金", bishop: "角", rook: "飛", king: "玉",
+    pro_pawn: "と", tokin: "と", pro_lance: "成香", pro_knight: "成桂", pro_silver: "成銀", horse: "馬", dragon: "龍",
+    empty: "空"
+  };
+  const labelOf = (k) => JP[k] || k || "?";
+
+  let pickerEl = null;
+  let pickerState = null;
+
+  function ensurePickerEl() {
+    if (pickerEl) return pickerEl;
+    pickerEl = document.getElementById("shogi-drop-picker");
+    if (!pickerEl && document.body) {
+      pickerEl = document.createElement("div");
+      pickerEl.id = "shogi-drop-picker";
+      pickerEl.style.cssText = [
+        "display:none",
+        "position:fixed",
+        "left:8px",
+        "right:8px",
+        "bottom:42px",
+        "z-index:9999",
+        "background:rgba(15,23,42,0.96)",
+        "color:#f8fafc",
+        "border:2px solid #3b82f6",
+        "border-radius:12px",
+        "padding:10px 12px",
+        "box-shadow:0 8px 24px rgba(0,0,0,0.45)",
+        "font-family:system-ui,-apple-system,sans-serif"
+      ].join(";");
+      document.body.appendChild(pickerEl);
+    }
+    return pickerEl;
+  }
+
+  function hidePicker() {
+    pickerState = null;
+    window.__shogiDropPickerOpen = false;
+    if (pickerEl) {
+      pickerEl.style.display = "none";
+      pickerEl.innerHTML = "";
+    }
+  }
+  window.__shogiHideDropPicker = hidePicker;
+
+  window.__shogiDropBusy = function() {
+    if (window.__shogiDropPickerOpen) return true;
+    const acc = window.__shogiDropAcc;
+    if (acc && (performance.now() - acc.lastAt) < 1600) return true;
+    return false;
+  };
+
+  function scheduleRecheck(ctx) {
+    if (window.__shogiDropTimer) return;
+    window.__shogiDropTimer = setTimeout(() => {
+      window.__shogiDropTimer = null;
+      try { ctx.triggerRecheck(); } catch (e) {}
+    }, 250);
+  }
+
+  function showPicker(candsSummary, bestClsAvg, dstIdx, toCoord, ctx) {
+    const el = ensurePickerEl();
+    if (!el) return;
+    const snapMoveCount = ctx.gameState.moveCount;
+    const snapTurn = ctx.gameState.turn;
+    const snapWarped = ctx.warpedRgba;
+    const snapProbs = ctx.probsAfter;
+    const isSente = snapTurn === "sente";
+    const mark = isSente ? "▲" : "△";
+
+    const inHandSet = new Set(candsSummary.map(x => x.move.piece));
+    const bestNote = (bestClsAvg && !inHandSet.has(bestClsAvg)) ? `（AI1位:${labelOf(bestClsAvg)}）` : "";
+
+    el.innerHTML = "";
+    const title = document.createElement("div");
+    title.style.cssText = "font-size:13px;font-weight:bold;margin-bottom:8px;color:#93c5fd;";
+    title.textContent = `✋ ${mark}${toCoord[0]}${toCoord[1]} に打った駒を選択 ${bestNote}`;
+    el.appendChild(title);
+
+    const row = document.createElement("div");
+    row.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;align-items:center;";
+
+    candsSummary.forEach((item, idx) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      const pct = Math.round(item.avgP * 100);
+      btn.textContent = `${labelOf(item.move.piece)} ${pct}%`;
+      btn.style.cssText = [
+        "flex:1",
+        "min-width:74px",
+        "min-height:44px",
+        "border-radius:8px",
+        "border:1px solid " + (idx === 0 ? "#60a5fa" : "#475569"),
+        "background:" + (idx === 0 ? "#1d4ed8" : "#334155"),
+        "color:#ffffff",
+        "font-size:15px",
+        "font-weight:bold",
+        "cursor:pointer"
+      ].join(";");
+      btn.addEventListener("click", () => {
+        if (ctx.gameState.moveCount !== snapMoveCount || ctx.gameState.turn !== snapTurn) {
+          hidePicker();
+          return;
+        }
+        const prevK = ctx.gameState.kifu && ctx.gameState.kifu.length > 0 ? ctx.gameState.kifu[ctx.gameState.kifu.length - 1] : null;
+        if (prevK && typeof prevK.jp === "string" && prevK.jp.startsWith(mark)) {
+          hidePicker();
+          return;
+        }
+        const jp = ctx.applyMoveToState(item.move, snapWarped, snapProbs);
+        ctx.setStatus(`✅ ${ctx.gameState.moveCount}手目 記録完了: ${jp} (確認タップ ${labelOf(item.move.piece)}${pct}%)`);
+        window.__shogiDropAcc = null;
+        window.__shogiDropDismissed = null;
+        hidePicker();
+      });
+      row.appendChild(btn);
+    });
+
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.textContent = "× キャンセル";
+    cancel.style.cssText = "min-height:44px;padding:0 12px;border-radius:8px;border:1px solid #64748b;background:#1e293b;color:#cbd5e1;font-size:13px;cursor:pointer;";
+    cancel.addEventListener("click", () => {
+      window.__shogiDropDismissed = { moveCount: snapMoveCount, turn: snapTurn, dstIdx, at: performance.now() };
+      window.__shogiDropAcc = null;
+      hidePicker();
+      ctx.setStatus(`ℹ ${toCoord[0]}${toCoord[1]} の確認を閉じました`);
+    });
+    row.appendChild(cancel);
+
+    el.appendChild(row);
+    el.style.display = "block";
+    pickerState = { moveCount: snapMoveCount, turn: snapTurn, dstIdx };
+    window.__shogiDropPickerOpen = true;
+  }
+
+  window.__shogiHandleDropDecision = function(dropSqCands, ctx) {
+    const gs = ctx.gameState;
+    const now = performance.now();
+
+    // 手番や手数が進んでいたら古い確認バーを閉じる
+    if (pickerState && (pickerState.moveCount !== gs.moveCount || pickerState.turn !== gs.turn)) {
+      hidePicker();
+    }
+
+    // すでに確認バー表示中：対象マスが空に戻ったかだけチェック
+    if (pickerState && window.__shogiDropPickerOpen) {
+      const pR = Math.floor(pickerState.dstIdx / 9);
+      const pC = pickerState.dstIdx % 9;
+      const curCell = ctx.probsAfter[pR] && ctx.probsAfter[pR][pC];
+      const curEmp = (curCell && curCell.probs && curCell.probs.empty != null) ? curCell.probs.empty : 0;
+      if (curEmp >= 0.50) {
+        hidePicker();
+        window.__shogiDropAcc = null;
+      } else {
+        window.__shogiSkipReason = `駒種確認待ち[${9 - pC}${pR + 1}]`;
+        return false;
+      }
+    }
+
+    // キャンセル済みマスが空に戻っていたら解除
+    const dm = window.__shogiDropDismissed;
+    if (dm && (dm.moveCount !== gs.moveCount || dm.turn !== gs.turn || (now - dm.at) > 10000)) {
+      window.__shogiDropDismissed = null;
+    } else if (dm) {
+      const dR = Math.floor(dm.dstIdx / 9), dC = dm.dstIdx % 9;
+      const dc = ctx.probsAfter[dR] && ctx.probsAfter[dR][dC];
+      if (dc && dc.probs && dc.probs.empty >= 0.55) window.__shogiDropDismissed = null;
+    }
+
+    // 候補がある空き->駒マスのうち、変化量(diff)最大を選ぶ
+    const keys = Object.keys(dropSqCands || {});
+    if (keys.length === 0) {
+      if (window.__shogiDropAcc && (now - window.__shogiDropAcc.lastAt) > 1500) {
+        window.__shogiDropAcc = null;
+      }
+      return false;
+    }
+
+    let bestList = null;
+    let bestDiff = -1;
+    for (const k of keys) {
+      const list = dropSqCands[k];
+      if (!list || list.length === 0) continue;
+      const dIdx = list[0].dstIdx;
+      const dm2 = window.__shogiDropDismissed;
+      if (dm2 && dm2.moveCount === gs.moveCount && dm2.turn === gs.turn && dm2.dstIdx === dIdx) continue;
+      if (list[0].diff > bestDiff) {
+        bestDiff = list[0].diff;
+        bestList = list;
+      }
+    }
+    if (!bestList) return false;
+
+    const first = bestList[0];
+    const dstIdx = first.dstIdx;
+    const toCoord = first.move.to;
+    const coordStr = `${toCoord[0]}${toCoord[1]}`;
+    const numLegal = bestList.length;
+
+    // 同一マスでのフレッシュ再推論サンプルを蓄積（初回フレームを捨ててクリーンな再推論を平均）
+    const needFreshTotal = (numLegal === 1) ? 2 : 3; // 1種=初回+再1回 / 2種以上=初回+再2回
+    let acc = window.__shogiDropAcc;
+    if (!acc || acc.moveCount !== gs.moveCount || acc.turn !== gs.turn || acc.dstIdx !== dstIdx || (now - acc.lastAt) > 5000) {
+      acc = { moveCount: gs.moveCount, turn: gs.turn, dstIdx, samples: [], lastAt: now };
+      window.__shogiDropAcc = acc;
+    }
+
+    const prevSample = acc.samples.length > 0 ? acc.samples[acc.samples.length - 1] : null;
+    if (!prevSample || (now - prevSample.at) >= 180) {
+      acc.samples.push({
+        at: now,
+        probs: Object.assign({}, first.probsSnap),
+        bestCls: first.bestCls,
+        emptyProb: first.emptyProb
+      });
+      acc.lastAt = now;
+    }
+
+    if (acc.samples.length < needFreshTotal) {
+      if (typeof window.__shogiQueueForceCell === "function") window.__shogiQueueForceCell(dstIdx);
+      window.__shogiSkipReason = `打多フレーム確認[${coordStr}](${acc.samples.length}/${needFreshTotal})`;
+      scheduleRecheck(ctx);
+      return false;
+    }
+
+    // 初回(sample[0]: 手離れ直後)を除外し、クリーンな再推論サンプルだけを平均
+    const evalSamples = acc.samples.slice(1);
+    const nS = evalSamples.length;
+    let avgEmpty = 0;
+    const clsCounts = {};
+    for (const s of evalSamples) {
+      avgEmpty += s.emptyProb;
+      if (s.bestCls) clsCounts[s.bestCls] = (clsCounts[s.bestCls] || 0) + 1;
+    }
+    avgEmpty /= nS;
+
+    // 通過した手・影などで再び空マスに見えていたら棄却
+    if (avgEmpty > 0.32) {
+      window.__shogiDropAcc = null;
+      window.__shogiSkipReason = `打棄却[${coordStr}] 空平均${Math.round(avgEmpty * 100)}%`;
+      return false;
+    }
+
+    const scoredCands = bestList.map(c => {
+      let sumP = 0;
+      for (const s of evalSamples) sumP += (s.probs[c.move.piece] || 0);
+      const avgP = sumP / nS;
+      const topHit = clsCounts[c.move.piece] || 0;
+      return { ...c, avgP, topHit };
+    }).sort((a, b) => b.avgP - a.avgP);
+
+    const bestClsAvg = Object.keys(clsCounts).sort((a, b) => clsCounts[b] - clsCounts[a])[0] || "";
+    const top1 = scoredCands[0];
+    const top2 = scoredCands.length >= 2 ? scoredCands[1] : null;
+    const sumHand = scoredCands.reduce((accSum, x) => accSum + x.avgP, 0);
+    const share1 = sumHand > 0.001 ? (top1.avgP / sumHand) : 0;
+    const ratio12 = (top2 && top2.avgP > 0.005) ? (top1.avgP / top2.avgP) : 99;
+
+    // 同一手番の連続確定ガード
+    const mark = gs.turn === "sente" ? "▲" : "△";
+    const prevK = gs.kifu && gs.kifu.length > 0 ? gs.kifu[gs.kifu.length - 1] : null;
+    if (prevK && typeof prevK.jp === "string" && prevK.jp.startsWith(mark)) {
+      window.__shogiDropAcc = null;
+      window.__shogiSkipReason = "同一手番連続";
+      return false;
+    }
+
+    const commitAuto = (reasonTag) => {
+      const ev = ctx.evaluateCandidateBoard(top1.nextBoard, [dstIdx], ctx.probsAfter, ctx.llStay, ctx.rawDiffs, ctx.medDiff);
+      if (ev.llGain < 0.55) {
+        return false;
+      }
+      const jp = ctx.applyMoveToState(top1.move, ctx.warpedRgba, ctx.probsAfter);
+      const tagParts = scoredCands.slice(0, 2).map(x => `${labelOf(x.move.piece)}${Math.round(x.avgP * 100)}%`).join("/");
+      ctx.setStatus(`✅ ${gs.moveCount}手目 記録完了: ${jp} [${tagParts}/空${Math.round(avgEmpty * 100)}%・${reasonTag}]`);
+      window.__shogiDropAcc = null;
+      window.__shogiDropDismissed = null;
+      hidePicker();
+      return true;
+    };
+
+    // パターン1: このマスに打てる合法持ち駒が1種類だけ
+    if (numLegal === 1 && avgEmpty <= 0.25) {
+      if (commitAuto("1種確定")) return true;
+    }
+
+    // パターン2: 2種類以上あるが、2回平均で圧倒的に1位が確定
+    const confidentAuto =
+      avgEmpty <= 0.25 &&
+      (
+        (top1.topHit >= 1 && top1.avgP >= 0.35 && ratio12 >= 1.8 && share1 >= 0.62) ||
+        (top1.avgP >= 0.50 && share1 >= 0.80 && ratio12 >= 2.5)
+      );
+    if (confidentAuto) {
+      if (commitAuto(`${nS}回平均`)) return true;
+    }
+
+    // パターン3: 曖昧 or AI1位が手持ち外（誤記録せず1タップ確認バー表示）
+    if (avgEmpty <= 0.30) {
+      showPicker(scoredCands, bestClsAvg, dstIdx, toCoord, ctx);
+      const tagParts = scoredCands.slice(0, 2).map(x => `${labelOf(x.move.piece)}${Math.round(x.avgP * 100)}%`).join("/");
+      window.__shogiSkipReason = `駒種確認待ち[${coordStr}] ${tagParts}/1位${labelOf(bestClsAvg)}`;
+      return false;
+    }
+
+    window.__shogiDropAcc = null;
+    window.__shogiSkipReason = `打曖昧[${coordStr}] 空平均${Math.round(avgEmpty * 100)}%`;
+    return false;
+  };
+})();
+</script>
 </body>
 </html>
