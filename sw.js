@@ -1,5 +1,5 @@
-const CACHE_NAME = "shogi-dropprec-1797907044";
-const ASSETS = ["./", "./index.html", "./clock.html", "./shogi_model.onnx?v=1797907044"];
+const CACHE_NAME = "shogi-dropsticky-1797907915";
+const ASSETS = ["./", "./index.html", "./clock.html", "./shogi_model.onnx?v=1797907915"];
 self.addEventListener("install", (e) => {
   self.skipWaiting();
   e.waitUntil(caches.open(CACHE_NAME).then((c) => c.addAll(ASSETS).catch(() => {})));
