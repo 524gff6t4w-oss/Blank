@@ -1031,6 +1031,13 @@
     
 </head>
 <body>
+
+    <div id="dojo-link-container" style="text-align: center; margin: 10px 0; z-index: 9999; position: relative;">
+        <a href="dojo.html" style="display: inline-block; padding: 10px 20px; font-size: 16px; font-weight: bold; background-color: #3b82f6; color: white; text-decoration: none; border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.3);">
+            ⚔️ 道場画面へ
+        </a>
+    </div>
+    
   <header>
     <h1>将棋AI 自動棋譜レコーダー</h1>
     <span id="phaseBadge" class="phase-badge">待機中</span>
@@ -3971,12 +3978,21 @@ const ok = await recordMoveFromWarped(item.warpedRgba, true, false);
 })();
 </script>
 
-    <style id="shogi-hide-ui">
-        /* 進行状況バー、打ログ、ピッカー、ステータステキストを強制非表示 */
-        #shogi-drop-picker, #shogi-drop-log,
+    
+    
+
+    <style id="shogi-hide-ui-dojo">
+        /* 邪魔なプログレスバー、袖抜け監視テキスト、手動確認ボタンを隠す */
         #progress-container, .progress-container, .progress-bar-wrapper,
         #status-bar, .status-bar, #status-text, #confirm-message,
         #manual-confirm-btn, #cancel-btn, button[id*="confirm"], button[id*="cancel"] {
+            display: none !important;
+        }
+
+        /* 向き・感度などの不要な設定UIを隠す */
+        #setting-sensitivity, #setting-direction,
+        .sensitivity-control, .direction-control,
+        button[id*="direction"], button[id*="sense"], button[id*="sensitivity"] {
             display: none !important;
         }
     </style>
