@@ -1,4 +1,4 @@
-const CACHE_NAME = "shogi-modelv2-1797913988";
+const CACHE_NAME = "shogi-ui-hide-1797986343";
 const ASSETS = ["./", "./index.html", "./clock.html", "./shogi_model.onnx?v=1797913988"];
 self.addEventListener("install", (e) => {
   self.skipWaiting();

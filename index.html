@@ -3970,5 +3970,16 @@ const ok = await recordMoveFromWarped(item.warpedRgba, true, false);
   };
 })();
 </script>
+
+    <style id="shogi-hide-ui">
+        /* 進行状況バー、打ログ、ピッカー、ステータステキストを強制非表示 */
+        #shogi-drop-picker, #shogi-drop-log,
+        #progress-container, .progress-container, .progress-bar-wrapper,
+        #status-bar, .status-bar, #status-text, #confirm-message,
+        #manual-confirm-btn, #cancel-btn, button[id*="confirm"], button[id*="cancel"] {
+            display: none !important;
+        }
+    </style>
+    
 </body>
 </html>
