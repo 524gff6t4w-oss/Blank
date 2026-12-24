@@ -1010,34 +1010,11 @@
   }, true);
 })();
 </script>
-
-    <style>
-        /* 自動確定の進行状況バーやテキストを隠す */
-        #progress-container, .progress-bar-wrapper, #status-text, #confirm-message {
-            display: none !important;
-        }
-        /* 不要な手動ボタンやキャンセルボタンを隠す */
-        #manual-confirm-btn, #cancel-btn, .debug-btn {
-            display: none !important;
-        }
-    </style>
-    
-    <style>
-        /* 打ログと確認ピッカーを非表示にする */
-        #shogi-drop-picker, #shogi-drop-log {
-            display: none !important;
-        }
-    </style>
-    
+<style id="hide-sens-orient-css">
+#sensitivitySelect, #senteSideSelect, #phaseBadge, .phase-badge { display: none !important; }
+</style>
 </head>
 <body>
-
-    <div id="dojo-link-container" style="text-align: center; margin: 10px 0; z-index: 9999; position: relative;">
-        <a href="dojo.html" style="display: inline-block; padding: 10px 20px; font-size: 16px; font-weight: bold; background-color: #3b82f6; color: white; text-decoration: none; border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.3);">
-            ⚔️ 道場画面へ
-        </a>
-    </div>
-    
   <header>
     <h1>将棋AI 自動棋譜レコーダー</h1>
     <span id="phaseBadge" class="phase-badge">待機中</span>
@@ -1221,6 +1198,8 @@
     const btnStopAuto = document.getElementById("btnStopAuto");
     const btnRebase = document.getElementById("btnRebase");
     const sensitivitySelect = document.getElementById("sensitivitySelect");
+if (sensitivitySelect) { sensitivitySelect.value = "1.0"; sensitivitySelect.disabled = true; }
+
     const btnInitManual = document.getElementById("btnInitManual");
     const btnStepManual = document.getElementById("btnStepManual");
     const btnUndo = document.getElementById("btnUndo");
@@ -2303,12 +2282,71 @@ window.__lastCommitAtMs = performance.now();
       };
     }
 
-    async function recordMoveFromWarped(warpedRgba, requireStrictEvidence = false, ignorePixelGate = false) {
+    function rotateRgba180(src) {
+  if (!src) return src;
+  const isImgData = !!(src.data && src.width && src.height);
+  const data = isImgData ? src.data : src;
+  const out = new Uint8ClampedArray(data.length);
+  for (let i = 0, j = data.length - 4; i < data.length; i += 4, j -= 4) {
+    out[i] = data[j];
+    out[i + 1] = data[j + 1];
+    out[i + 2] = data[j + 2];
+    out[i + 3] = data[j + 3];
+  }
+  if (isImgData) {
+    try { return new ImageData(out, src.width, src.height); } catch (e) { return { data: out, width: src.width, height: src.height }; }
+  }
+  return out;
+}
+
+async function recordMoveFromWarped(warpedRgba, requireStrictEvidence = false, ignorePixelGate = false) {
       if (!prevWarpedRgba) return false;
 const __sinceCommit = (gameState.moveCount > 0 && window.__lastCommitAtMs > 0) ? (performance.now() - window.__lastCommitAtMs) : 999999;
 if (requireStrictEvidence && !ignorePixelGate && __sinceCommit < 450) { window.__shogiSkipReason = "確定直後待機"; return false; }
-      const probsAfter = await predictBoardProbs(warpedRgba);
-      const rawDiffs = computeRawCellDiffs(prevWarpedRgba, warpedRgba);
+      let probsAfter = await predictBoardProbs(warpedRgba);
+      let rawDiffs = computeRawCellDiffs(prevWarpedRgba, warpedRgba);
+
+  if (gameState.moveCount === 0 && window._autoSenteSidePending && prevProbs && probsAfter) {
+    try {
+      let topVacateScore = 0, bottomVacateScore = 0;
+      for (let r = 0; r < 9; r++) {
+        for (let c = 0; c < 9; c++) {
+          const p0 = (prevProbs[r] && prevProbs[r][c]) ? (prevProbs[r][c].probs || prevProbs[r][c]) : null;
+          const p1 = (probsAfter[r] && probsAfter[r][c]) ? (probsAfter[r][c].probs || probsAfter[r][c]) : null;
+          if (!p0 || !p1 || typeof p0.empty !== "number" || typeof p1.empty !== "number") continue;
+          if (p0.empty >= 0.45) continue;
+          const vacateGain = Math.max(0, p1.empty - p0.empty);
+          const pix = (rawDiffs && rawDiffs[r * 9 + c]) ? rawDiffs[r * 9 + c] : 0;
+          const moveSignal = vacateGain * 10 + (pix >= 2.2 ? pix * 0.35 : 0);
+          if (r <= 2) topVacateScore += moveSignal;
+          else if (r >= 6) bottomVacateScore += moveSignal;
+        }
+      }
+      if (topVacateScore > 2.2 && topVacateScore > bottomVacateScore * 1.45) {
+        senteSide = "top";
+        window._autoSenteSidePending = false;
+        if (typeof senteSideSelect !== "undefined" && senteSideSelect) senteSideSelect.value = "top";
+        try { if (typeof SIDE_STORAGE_KEY !== "undefined") localStorage.setItem(SIDE_STORAGE_KEY, "top"); } catch (e) {}
+        warpedRgba = rotateRgba180(warpedRgba);
+        if (prevWarpedRgba) prevWarpedRgba = rotateRgba180(prevWarpedRgba);
+        if (typeof settledGray !== "undefined" && settledGray && settledGray.reverse) settledGray.reverse();
+        if (typeof prevGray !== "undefined" && prevGray && prevGray.reverse) prevGray.reverse();
+        prevProbs = prevWarpedRgba ? await predictBoardProbs(prevWarpedRgba) : null;
+        probsAfter = await predictBoardProbs(warpedRgba);
+        if (prevWarpedRgba) rawDiffs = computeRawCellDiffs(prevWarpedRgba, warpedRgba);
+        if (typeof pendingResyncSet !== "undefined" && pendingResyncSet && pendingResyncSet.clear) pendingResyncSet.clear();
+        if (typeof renderGameUI === "function") renderGameUI();
+        if (typeof statusBar !== "undefined" && statusBar) {
+          statusBar.textContent = "初手の動きから【上側が先手】と自動判定しました";
+        }
+      } else if (bottomVacateScore > 2.2) {
+        window._autoSenteSidePending = false;
+      }
+    } catch (e) {
+      console.warn("autoSenteSide error:", e);
+    }
+  }
+
       const sortedDiffs = Array.from(rawDiffs).sort((a, b) => a - b);
       const medDiff = sortedDiffs[40];
 
@@ -2892,6 +2930,13 @@ const ok = await recordMoveFromWarped(item.warpedRgba, true, false);
     }
 
     async function initializeSessionBoard() {
+  if (typeof senteSide !== "undefined" && senteSide !== "bottom") {
+    senteSide = "bottom";
+    if (typeof senteSideSelect !== "undefined" && senteSideSelect) senteSideSelect.value = "bottom";
+    try { if (typeof SIDE_STORAGE_KEY !== "undefined") localStorage.setItem(SIDE_STORAGE_KEY, "bottom"); } catch (e) {}
+  }
+  window._autoSenteSidePending = true;
+
       const warpedRgba = warpPerspectiveTo900();
       resetTensorCache();
       gameState = createInitialGameState();
@@ -3978,24 +4023,96 @@ const ok = await recordMoveFromWarped(item.warpedRgba, true, false);
 })();
 </script>
 
-    
-    
+<!-- DOJO_START -->
+<section id="dojoSection" style="max-width:1280px;margin:16px auto 32px;padding:16px;background:#1e293b;border:1px solid #334155;border-radius:12px;color:#f8fafc;">
+  <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;">
+    <h2 style="margin:0;font-size:1.1rem;color:#fbbf24;">🏯 道場連携（スプレッドシート棋譜共有）</h2>
+    <span id="dojoStatusText" style="font-size:0.85rem;color:#94a3b8;">URLと合言葉を設定してください</span>
+  </div>
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-bottom:12px;">
+    <div>
+      <label style="display:block;font-size:0.78rem;color:#cbd5e1;margin-bottom:4px;">GAS ウェブアプリURL</label>
+      <input id="dojoGasUrl" type="url" placeholder="https://script.google.com/macros/s/.../exec" style="width:100%;box-sizing:border-box;padding:8px 10px;border-radius:8px;border:1px solid #475569;background:#0f172a;color:#f8fafc;font-size:0.85rem;">
+    </div>
+    <div>
+      <label style="display:block;font-size:0.78rem;color:#cbd5e1;margin-bottom:4px;">道場の合言葉（半角英数字など）</label>
+      <input id="dojoIdInput" type="text" placeholder="例: shogi-dojo-1" style="width:100%;box-sizing:border-box;padding:8px 10px;border-radius:8px;border:1px solid #475569;background:#0f172a;color:#f8fafc;font-size:0.85rem;">
+    </div>
+  </div>
+  <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px;">
+    <button type="button" id="dojoSaveConfigBtn" style="padding:8px 14px;border:none;border-radius:8px;background:#3b82f6;color:#fff;font-weight:bold;cursor:pointer;">⚙️ 道場設定を保存</button>
+    <button type="button" id="dojoPostKifBtn" style="padding:8px 14px;border:none;border-radius:8px;background:#10b981;color:#fff;font-weight:bold;cursor:pointer;">📤 いまの棋譜を道場に投稿する</button>
+    <button type="button" id="dojoRefreshBtn" style="padding:8px 14px;border:none;border-radius:8px;background:#6366f1;color:#fff;font-weight:bold;cursor:pointer;">🔄 一覧を更新</button>
+    <button type="button" id="dojoCopyInviteBtn" style="padding:8px 14px;border:1px solid #475569;border-radius:8px;background:#0f172a;color:#e2e8f0;font-weight:bold;cursor:pointer;">🔗 仲間用の招待URLをコピー</button>
+  </div>
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;align-items:start;">
+    <div>
+      <div style="font-size:0.9rem;font-weight:bold;margin-bottom:8px;color:#e2e8f0;">📋 道場の投稿棋譜一覧（最新50局）</div>
+      <div id="dojoGamesList" style="max-height:380px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding-right:4px;">
+        <div style="padding:12px;background:#0f172a;border-radius:8px;color:#94a3b8;font-size:0.85rem;">設定を保存して「一覧を更新」を押すと仲間の棋譜が表示されます。</div>
+      </div>
+    </div>
+    <div style="background:#0f172a;border:1px solid #334155;border-radius:10px;padding:12px;">
+      <div id="dojoViewerTitle" style="font-size:0.9rem;font-weight:bold;color:#fbbf24;margin-bottom:6px;">盤面ビューア（左の一覧から対局を選択）</div>
+      <div id="dojoGoteHand" style="font-size:0.8rem;color:#cbd5e1;margin-bottom:6px;min-height:1.2em;">△後手 持駒: なし</div>
+      <div id="dojoBoardGrid" style="display:grid;grid-template-columns:repeat(9,1fr);aspect-ratio:1/1;max-width:340px;margin:0 auto;background:#eab308;border:2px solid #78350f;"></div>
+      <div id="dojoSenteHand" style="font-size:0.8rem;color:#cbd5e1;margin-top:6px;min-height:1.2em;">▲先手 持駒: なし</div>
+      <div style="display:flex;align-items:center;justify-content:center;gap:6px;margin-top:10px;flex-wrap:wrap;">
+        <button type="button" id="dojoStepFirst" style="padding:6px 10px;border:none;border-radius:6px;background:#334155;color:#fff;cursor:pointer;">|&lt;</button>
+        <button type="button" id="dojoStepPrev" style="padding:6px 12px;border:none;border-radius:6px;background:#334155;color:#fff;cursor:pointer;">◀ 戻る</button>
+        <span id="dojoStepLabel" style="font-size:0.85rem;min-width:84px;text-align:center;">0 / 0 手</span>
+        <button type="button" id="dojoStepNext" style="padding:6px 12px;border:none;border-radius:6px;background:#334155;color:#fff;cursor:pointer;">進む ▶</button>
+        <button type="button" id="dojoStepLast" style="padding:6px 10px;border:none;border-radius:6px;background:#334155;color:#fff;cursor:pointer;">&gt;|</button>
+        <button type="button" id="dojoCopyLoadedKif" style="padding:6px 10px;border:1px solid #475569;border-radius:6px;background:#1e293b;color:#e2e8f0;font-size:0.8rem;cursor:pointer;">KIFコピー</button>
+      </div>
+    </div>
+  </div>
+</section>
+<script src="./dojo.js?v=19">
+window.getLastDropQuickOptions = function() {
+  try {
+    if (typeof historyStack === "undefined" || !historyStack.length) return null;
+    const prevSnap = historyStack[historyStack.length - 1];
+    if (!prevSnap || !prevSnap.gameState) return null;
+    const prevTurn = prevSnap.gameState.turn;
+    const prevHands = Array.from(new Set(prevSnap.gameState.hands[prevTurn] || []));
+    if (prevHands.length < 2) return null;
+    const raw = typeof kifuLines !== "undefined" ? kifuLines[kifuLines.length - 1] : "";
+    const m = String(raw || "").match(/^\s*\d+[\s.．:：]+([▲△☗☖])([１-９1-9][一二三四五六七八九1-9])([^\s(（]+)打/);
+    if (!m) return null;
+    const kanjiMap = { pawn: "歩", lance: "香", knight: "桂", silver: "銀", gold: "金", bishop: "角", rook: "飛" };
+    const revMap = { "歩": "pawn", "香": "lance", "桂": "knight", "銀": "silver", "金": "gold", "角": "bishop", "飛": "rook" };
+    const curPiece = revMap[m[3]];
+    if (!curPiece) return null;
+    const zenkaku = { "１": 1, "２": 2, "３": 3, "４": 4, "５": 5, "６": 6, "７": 7, "８": 8, "９": 9 };
+    const kanNum = { "一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9 };
+    const col = zenkaku[m[2][0]] || parseInt(m[2][0], 10);
+    const row = kanNum[m[2][1]] || parseInt(m[2][1], 10);
+    const alts = prevHands.filter(p => p !== curPiece && kanjiMap[p]).map(p => ({
+      piece: p,
+      label: m[1] + m[2] + kanjiMap[p] + "打 に修正"
+    }));
+    return alts.length ? { to: [col, row], alts } : null;
+  } catch (e) { return null; }
+};
+window.replaceLastDropPiece = function(newPiece) {
+  try {
+    const info = window.getLastDropQuickOptions();
+    if (!info) return false;
+    const undoBtn = document.getElementById("btnUndo");
+    if (!undoBtn) return false;
+    undoBtn.click();
+    setTimeout(() => {
+      if (typeof applyMoveToState === "function") {
+        applyMoveToState({ type: "drop", piece: newPiece, to: info.to }, null, typeof prevProbs !== "undefined" ? prevProbs : null);
+        if (typeof renderGameUI === "function") renderGameUI();
+      }
+    }, 60);
+    return true;
+  } catch (e) { return false; }
+};
 
-    <style id="shogi-hide-ui-dojo">
-        /* 邪魔なプログレスバー、袖抜け監視テキスト、手動確認ボタンを隠す */
-        #progress-container, .progress-container, .progress-bar-wrapper,
-        #status-bar, .status-bar, #status-text, #confirm-message,
-        #manual-confirm-btn, #cancel-btn, button[id*="confirm"], button[id*="cancel"] {
-            display: none !important;
-        }
-
-        /* 向き・感度などの不要な設定UIを隠す */
-        #setting-sensitivity, #setting-direction,
-        .sensitivity-control, .direction-control,
-        button[id*="direction"], button[id*="sense"], button[id*="sensitivity"] {
-            display: none !important;
-        }
-    </style>
-    
+</script>
+<!-- DOJO_END -->
 </body>
 </html>
